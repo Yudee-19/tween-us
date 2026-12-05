@@ -143,6 +143,7 @@
         li.innerHTML = `<div class="other-wrap">${av(msg, grouped ? "ghost" : "")}<div class="other-col">${
           grouped ? "" : `<span class="meta-line">${esc(msg.name)} · ${esc(clock(msg.at))}</span>`
         }<span class="bubble">${esc(msg.text)}</span></div></div>`;
+        if (!fromLog) chime();
         if (!fromLog && !visible($(".chat"))) {
           unread++;
           const b = $("#unread");
@@ -164,6 +165,60 @@
     if (!ws || ws.readyState !== 1) { toast("Not connected. Trying again…"); return; }
     send({ t: "chat", text });
     inp.value = "";
+  });
+
+  // ---- Chat sound: a soft two-note pop for messages from other people ----
+  // Made with Web Audio (no sound file). Browsers only allow sound after the first
+  // click on the page, so the audio context starts on that click.
+  let chatSound = store.get("sq-chatsound") !== "0";
+  let actx = null, lastChime = 0;
+  function startAudio() {
+    try {
+      if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === "suspended") actx.resume();
+    } catch {}
+  }
+  document.addEventListener("pointerdown", startAudio, true);
+  document.addEventListener("keydown", startAudio, true);
+  function chime(force) {
+    if ((!chatSound && !force) || !actx || actx.state !== "running") return;
+    const now = performance.now();
+    if (!force && now - lastChime < 700) return; // a burst of messages: one pop
+    lastChime = now;
+    const t = actx.currentTime;
+    const out = actx.createGain();
+    out.gain.value = 0.18;
+    out.connect(actx.destination);
+    [[880, 0], [1320, 0.085]].forEach(([freq, at]) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = "sine";
+      o.frequency.setValueAtTime(freq * 0.92, t + at);
+      o.frequency.exponentialRampToValueAtTime(freq, t + at + 0.03);
+      g.gain.setValueAtTime(0.0001, t + at);
+      g.gain.exponentialRampToValueAtTime(1, t + at + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.22);
+      o.connect(g).connect(out);
+      o.start(t + at);
+      o.stop(t + at + 0.25);
+    });
+    const bell = $("#chatBell");
+    bell.classList.remove("ding");
+    void bell.offsetWidth;
+    bell.classList.add("ding");
+  }
+  function showBell() {
+    const b = $("#chatBell");
+    b.setAttribute("aria-pressed", String(chatSound));
+    b.title = `Sound for new messages: ${chatSound ? "on" : "off"}`;
+  }
+  showBell();
+  $("#chatBell").addEventListener("click", () => {
+    chatSound = !chatSound;
+    store.set("sq-chatsound", chatSound ? "1" : "0");
+    showBell();
+    startAudio();
+    if (chatSound) setTimeout(() => chime(true), 30); // a sample, so you hear what it sounds like
+    toast(chatSound ? "Message sound on" : "Message sound off");
   });
 
   // ---- Reactions ----

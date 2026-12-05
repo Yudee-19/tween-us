@@ -202,14 +202,18 @@ async function lyricsRoute(url) {
   const base = title
     .split("|")[0]
     .replace(/[([][^)\]]*[)\]]/g, " ")
-    .replace(/\b(ft|feat|featuring)\b\.?\s.*$/i, " ")
     .replace(/\b(official|lyrics?|video|audio|4k|hd|remaster(ed)?|visuali[sz]er|full song)\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
   const art = artist.split(",")[0].replace(/ - Topic$/i, "").replace(/vevo$/i, "").trim();
-  const parts = base.split(/\s[-–—]\s/).map((s) => s.trim()).filter(Boolean);
+  // "Artist ft Guest - Song ft Guest": drop the "ft …" guest from each side of the dash,
+  // not from the whole title (which would throw away the song name).
+  const parts = base
+    .split(/\s[-–—]\s/)
+    .map((s) => s.replace(/\s\b(ft|feat|featuring)\b\.?\s.*$/i, "").trim())
+    .filter(Boolean);
   const queries = [
-    ...new Set(parts.length > 1 ? [parts.join(" "), parts[1] + " " + art, parts[1], parts[0]] : [`${base} ${art}`, base]),
+    ...new Set(parts.length > 1 ? [parts.join(" "), parts[1] + " " + art, parts[1], parts[0]] : [`${parts[0] || base} ${art}`, parts[0] || base]),
   ].filter((q) => q.trim().length > 1).slice(0, 3);
 
   const hay = (title + " " + artist).toLowerCase();

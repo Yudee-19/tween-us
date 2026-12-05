@@ -268,6 +268,17 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; user-select: none 
 .chat-form { flex: none; display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--card-line) }
 .chat-form input { flex: 1; min-width: 0; height: 44px; padding: 0 16px; border-radius: 14px; border: 1px solid var(--line); background: #1D1B20; font-size: 15px; outline: none }
 .chat-form input:focus { border-color: rgba(226, 149, 176, .6) }
+/* Bell: sound for new chat messages on/off */
+.bell { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 14px; background: transparent; color: var(--mute);
+  transition: color .15s, background-color .15s, transform .12s var(--ease) }
+.bell:hover { background: var(--line); color: var(--text) }
+.bell:active { transform: scale(.94) }
+.bell .b-off { display: none }
+.bell[aria-pressed=false] { color: var(--dim) }
+.bell[aria-pressed=false] .b-on { display: none }
+.bell[aria-pressed=false] .b-off { display: block }
+.bell.ding svg { animation: ding .5s var(--ease) }
+@keyframes ding { 20% { transform: rotate(14deg) } 45% { transform: rotate(-10deg) } 70% { transform: rotate(5deg) } }
 .send { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; border-radius: 14px; background: var(--pink); color: var(--pink-ink); transition: transform .12s var(--ease) }
 
 /* ---------- Dock ---------- */
