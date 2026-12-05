@@ -13,13 +13,13 @@
 <link rel="stylesheet" href="/style.css">
 <script>
   // Laptops: zoom the whole app out so it looks like a big screen (the 3-column layout),
-  // e.g. 80% on a 1536px-wide laptop. Big screens stay at 100%, never below 75%,
+  // e.g. ~87% on a 1536px-wide laptop. Big screens stay at 100%, never below 80%,
   // phones and tablets (<1100px) aren't zoomed. --z is read by the CSS and app.js.
   (function () {
     var root = document.documentElement;
     function fit() {
       var w = innerWidth, h = innerHeight, z = 1;
-      if (w >= 1100) z = Math.min(1, Math.max(0.75, Math.min(w / 1900, h / 980)));
+      if (w >= 1100) z = Math.min(1, Math.max(0.8, Math.min(w / 1760, h / 900)));
       z = Math.round(z * 100) / 100;
       root.style.setProperty("--z", z);
       root.style.zoom = z === 1 ? "" : z;
