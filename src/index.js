@@ -1,0 +1,599 @@
+import { DurableObject } from "cloudflare:workers";
+
+const ROOM_WS = /^\/api\/room\/([a-z0-9-]{1,40})\/ws$/;
+const VIDEO_ID = /^[\w-]{11}$/;
+const MAX_QUEUE = 500;
+const MAX_IMPORT = 200;
+const MAX_HISTORY = 20;
+const BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+// An error whose message is safe and useful to show to people.
+class UserError extends Error {}
+class QuotaError extends UserError {}
+
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+
+const decode = (s) =>
+  String(s ?? "")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const path = url.pathname;
+
+    if (path === "/api/search") return searchRoute(url, env);
+    if (path === "/api/lookup") return lookupRoute(url);
+    if (path === "/api/lyrics") return lyricsRoute(url);
+
+    const m = path.match(ROOM_WS);
+    if (m) {
+      if (req.headers.get("Upgrade") !== "websocket") {
+        return new Response("Expected a WebSocket", { status: 426 });
+      }
+      return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(req);
+    }
+
+    if (path.startsWith("/api/")) return json({ error: "not_found" }, 404);
+    return env.ASSETS.fetch(req);
+  },
+};
+
+// ---------- YouTube ----------
+
+async function ytApi(env, endpoint, params) {
+  if (!env.YOUTUBE_API_KEY) throw new UserError("YouTube search isn't set up on this site (no API key).");
+  const api = new URL("https://www.googleapis.com/youtube/v3/" + endpoint);
+  api.search = new URLSearchParams({ ...params, key: env.YOUTUBE_API_KEY });
+  const r = await fetch(api);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const reason = body?.error?.errors?.[0]?.reason || "";
+    if (/quota/i.test(reason)) throw new QuotaError("Today's YouTube search limit is used up. It resets at midnight Pacific time.");
+    if (endpoint === "playlistItems" && (reason === "playlistNotFound" || reason === "invalid" || r.status === 404)) throw new UserError("YouTube couldn't find that playlist. Is it public or unlisted?");
+    throw new UserError("YouTube returned an error. Try again in a moment.");
+  }
+  return body;
+}
+
+async function ytSearch(env, q, max = 10, music = false) {
+  const cache = caches.default;
+  const cacheKey = new Request(
+    `https://song-queue.cache/search?m=${music ? 1 : 0}&n=${max}&q=` + encodeURIComponent(q.toLowerCase())
+  );
+  const hit = await cache.match(cacheKey);
+  if (hit) return hit.json();
+
+  const params = { part: "snippet", type: "video", videoEmbeddable: "true", maxResults: String(max), q };
+  if (music) params.videoCategoryId = "10";
+  const data = await ytApi(env, "search", params);
+  const items = (data.items || [])
+    .filter((it) => VIDEO_ID.test(it?.id?.videoId || ""))
+    .map((it) => ({ id: it.id.videoId, title: decode(it.snippet?.title), channel: decode(it.snippet?.channelTitle) }));
+
+  // The Cache API only stores on a custom domain; on workers.dev this is a no-op.
+  await cache.put(
+    cacheKey,
+    new Response(JSON.stringify(items), { headers: { "cache-control": "public, max-age=21600" } })
+  );
+  return items;
+}
+
+// Playlist items cost 1 quota unit per 50 songs.
+async function ytPlaylist(env, listId) {
+  const [meta, items] = await Promise.all([
+    ytApi(env, "playlists", { part: "snippet", id: listId }).catch(() => null),
+    (async () => {
+      const out = [];
+      let pageToken = "";
+      do {
+        const params = { part: "snippet", playlistId: listId, maxResults: "50" };
+        if (pageToken) params.pageToken = pageToken;
+        const d = await ytApi(env, "playlistItems", params);
+        for (const it of d.items || []) {
+          const sn = it.snippet || {};
+          const id = sn.resourceId?.videoId;
+          // Deleted and private videos have no owner channel.
+          if (!VIDEO_ID.test(id || "") || !sn.videoOwnerChannelTitle) continue;
+          out.push({
+            id,
+            title: decode(sn.title),
+            channel: decode(sn.videoOwnerChannelTitle).replace(/ - Topic$/, ""),
+          });
+        }
+        pageToken = d.nextPageToken || "";
+      } while (pageToken && out.length < MAX_IMPORT);
+      return out;
+    })(),
+  ]);
+  return { name: decode(meta?.items?.[0]?.snippet?.title) || "a YouTube playlist", items };
+}
+
+// ---------- Spotify (reads the public embed page; no account or key needed) ----------
+
+async function spotifyList(kind, id) {
+  const r = await fetch(`https://open.spotify.com/embed/${kind}/${id}`, {
+    headers: { "user-agent": BROWSER_UA, "accept-language": "en" },
+  });
+  if (!r.ok) throw new UserError(`Spotify couldn't find that ${kind}. Is it public?`);
+  const html = await r.text();
+  const m = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  let entity;
+  try {
+    entity = JSON.parse(m[1])?.props?.pageProps?.state?.data?.entity;
+  } catch {
+    throw new UserError("Couldn't read that Spotify link. Spotify may have changed their page.");
+  }
+  const list = (entity?.trackList || []).filter((t) => t?.title);
+  if (!list.length) throw new UserError(`That Spotify ${kind} looks empty or private.`);
+  return {
+    name: String(entity.name || `a Spotify ${kind}`),
+    items: list.slice(0, MAX_IMPORT).map((t) => ({
+      title: String(t.title).slice(0, 200),
+      channel: String(t.subtitle || "").replace(/ /g, " ").slice(0, 100),
+    })),
+  };
+}
+
+async function loadPlaylist(env, url) {
+  const sp = url.match(/(?:open\.spotify\.com\/(?:intl-[\w-]+\/)?|spotify:)(playlist|album)[/:]([A-Za-z0-9]{22})/);
+  if (sp) return { source: "spotify", ...(await spotifyList(sp[1], sp[2])) };
+  const yt = url.match(/[?&]list=([\w-]{10,64})/);
+  if (yt) {
+    if (/^RD/.test(yt[1])) {
+      throw new UserError("YouTube mixes and radio stations can't be imported. Save the songs to a playlist first.");
+    }
+    return { source: "youtube", ...(await ytPlaylist(env, yt[1])) };
+  }
+  throw new UserError("That doesn't look like a YouTube, YouTube Music or Spotify playlist link.");
+}
+
+// ---------- HTTP routes ----------
+
+async function searchRoute(url, env) {
+  const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
+  if (!q) return json({ items: [] });
+  if (!env.YOUTUBE_API_KEY) return json({ error: "no_key" }, 501);
+  try {
+    return json({ items: await ytSearch(env, q) });
+  } catch (e) {
+    return json({ error: e instanceof QuotaError ? "quotaExceeded" : "youtube_error" }, 502);
+  }
+}
+
+// Title lookup for a pasted link via YouTube oEmbed (no API key needed).
+async function lookupRoute(url) {
+  const id = url.searchParams.get("id") || "";
+  if (!VIDEO_ID.test(id)) return json({ error: "bad_id" }, 400);
+  const r = await fetch(
+    "https://www.youtube.com/oembed?format=json&url=" +
+      encodeURIComponent("https://www.youtube.com/watch?v=" + id)
+  );
+  if (!r.ok) return json({ error: "not_found" }, 404);
+  const d = await r.json();
+  return json({ id, title: String(d.title || "Untitled"), channel: String(d.author_name || "") });
+}
+
+// Lyrics from LRCLIB (free, no key). YouTube titles are messy
+// ("Artist - Song (Official Video) | Movie"), so try a few cleaned-up queries
+// and score the results by artist, title and song length.
+async function lyricsRoute(url) {
+  const title = (url.searchParams.get("title") || "").slice(0, 200);
+  const artist = (url.searchParams.get("artist") || "").slice(0, 100);
+  const dur = Math.round(Number(url.searchParams.get("dur")) || 0);
+  if (!title) return json({ error: "no_title" }, 400);
+
+  const cache = caches.default;
+  const cacheKey = new Request(
+    "https://song-queue.cache/lyrics?" + new URLSearchParams({ t: title.toLowerCase(), a: artist.toLowerCase(), d: String(dur) })
+  );
+  const hit = await cache.match(cacheKey);
+  if (hit) return hit;
+
+  const base = title
+    .split("|")[0]
+    .replace(/[([][^)\]]*[)\]]/g, " ")
+    .replace(/\b(ft|feat|featuring)\b\.?\s.*$/i, " ")
+    .replace(/\b(official|lyrics?|video|audio|4k|hd|remaster(ed)?|visuali[sz]er|full song)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const art = artist.split(",")[0].replace(/ - Topic$/i, "").replace(/vevo$/i, "").trim();
+  const parts = base.split(/\s[-–—]\s/).map((s) => s.trim()).filter(Boolean);
+  const queries = [
+    ...new Set(parts.length > 1 ? [parts.join(" "), parts[1] + " " + art, parts[1], parts[0]] : [`${base} ${art}`, base]),
+  ].filter((q) => q.trim().length > 1).slice(0, 3);
+
+  const hay = (title + " " + artist).toLowerCase();
+  let best = null, bestScore = -Infinity, answered = false;
+  for (const q of queries) {
+    const r = await fetch("https://lrclib.net/api/search?q=" + encodeURIComponent(q), {
+      headers: { "user-agent": "song-queue/1.0" },
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => null);
+    if (!r?.ok) continue;
+    answered = true;
+    const list = await r.json().catch(() => []);
+    for (const x of (Array.isArray(list) ? list : []).slice(0, 20)) {
+      if (!x.syncedLyrics && !x.plainLyrics) continue;
+      let sc = x.syncedLyrics ? 2 : 0;
+      if (dur && x.duration) {
+        const d = Math.abs(x.duration - dur);
+        sc += d < 3 ? 5 : d < 8 ? 3 : d < 20 ? 1 : -3;
+      }
+      const a = String(x.artistName || "").toLowerCase().split(/[,&]/)[0].trim();
+      if (a && hay.includes(a)) sc += 4;
+      const t = String(x.trackName || "").toLowerCase().slice(0, 24);
+      if (t && hay.includes(t)) sc += 3;
+      if (sc > bestScore) { best = x; bestScore = sc; }
+    }
+    if (bestScore >= 11) break;
+  }
+
+  // LRCLIB didn't answer at all: say so (and don't cache), so the page can retry.
+  if (!answered) return json({ error: "unavailable" }, 503);
+
+  const res =
+    best && bestScore >= 5
+      ? json({
+          track: String(best.trackName || ""),
+          artist: String(best.artistName || ""),
+          synced: best.syncedLyrics || null,
+          plain: best.plainLyrics || null,
+        })
+      : json({ error: "not_found" }, 404);
+  res.headers.set("cache-control", "public, max-age=86400");
+  await cache.put(cacheKey, res.clone());
+  return res;
+}
+
+const REACTIONS = new Set(["🔥", "❤️", "😂", "👏", "😍", "🕺"]);
+
+// ---------- Room ----------
+
+// One Durable Object per room: holds the queue, the playback clock and the chat,
+// and pushes the full state to every connected browser on each change.
+// Spotify songs are queued by name and matched to a YouTube video only when they
+// are next up, so a big playlist doesn't use up the daily search quota.
+export class Room extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.state = { queue: [], current: null, playing: false, startedAt: 0, pausedPos: 0, history: [] };
+    this.chat = [];
+    this.resolving = new Set();
+    this.importing = false;
+    this.leaving = new Map(); // cid -> timer for a "left" note that waits in case it was just a refresh
+    ctx.blockConcurrencyWhile(async () => {
+      const saved = await ctx.storage.get("state");
+      if (saved) this.state = saved;
+      this.chat = (await ctx.storage.get("chat")) || [];
+    });
+  }
+
+  async fetch() {
+    const { 0: client, 1: server } = new WebSocketPair();
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ name: "Guest" });
+    // Send the room right away, so the join screen can show what's playing.
+    server.send(JSON.stringify({ t: "state", s: this.state, peers: this.peerList(), now: Date.now() }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  sendAll(obj, except) {
+    const msg = JSON.stringify(obj);
+    for (const w of this.ctx.getWebSockets()) {
+      if (w === except) continue;
+      try {
+        w.send(msg);
+      } catch {}
+    }
+  }
+
+  note(text) {
+    this.sendAll({ t: "chat", m: { sys: true, text, at: Date.now() } });
+  }
+
+  async save() {
+    await this.ctx.storage.put("state", this.state);
+  }
+
+  async webSocketMessage(ws, raw) {
+    if (typeof raw !== "string" || raw.length > 4000) return;
+    let m;
+    try {
+      m = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const s = this.state;
+    const now = Date.now();
+    const att = ws.deserializeAttachment() || {};
+    const who = att.name || "Guest";
+
+    switch (m.t) {
+      case "hello": {
+        const name = String(m.name || "").trim().slice(0, 24) || "Guest";
+        // A random id the browser keeps, so a refresh is the same person, not a new one.
+        const cid = /^[\w-]{8,40}$/.test(m.cid || "") ? m.cid : crypto.randomUUID();
+        ws.serializeAttachment({ ...att, name, cid, joined: true });
+        if (!att.joined) {
+          ws.send(JSON.stringify({ t: "chatlog", msgs: this.chat }));
+          const back = this.leaving.has(cid);
+          if (back) {
+            clearTimeout(this.leaving.get(cid));
+            this.leaving.delete(cid);
+          }
+          const elsewhere = this.ctx.getWebSockets().some((w) => w !== ws && w.deserializeAttachment()?.cid === cid);
+          if (!back && !elsewhere) this.note(`${name} joined`);
+        } else if (att.name && att.name !== name) {
+          this.note(`${att.name} is now ${name}`);
+        }
+        this.broadcast();
+        return;
+      }
+      case "chat": {
+        const text = String(m.text || "").trim().slice(0, 500);
+        if (!text || now - (att.lastChat || 0) < 400) return;
+        ws.serializeAttachment({ ...att, lastChat: now });
+        const msg = { id: crypto.randomUUID(), name: who, cid: att.cid, text, at: now };
+        this.chat = [...this.chat, msg].slice(-100);
+        await this.ctx.storage.put("chat", this.chat);
+        this.sendAll({ t: "chat", m: msg });
+        return;
+      }
+      case "react": {
+        // Not saved: reactions only matter to whoever is here right now.
+        if (!REACTIONS.has(m.e) || now - (att.lastReact || 0) < 200) return;
+        ws.serializeAttachment({ ...att, lastReact: now });
+        this.sendAll({ t: "react", e: m.e, name: who, cid: att.cid });
+        return;
+      }
+      case "import":
+        await this.importPlaylist(ws, who, String(m.url || "").slice(0, 500));
+        return;
+      case "add": {
+        const it = m.item || {};
+        if (!VIDEO_ID.test(it.id || "")) return;
+        if (s.queue.length >= MAX_QUEUE) return this.tell(ws, "The queue is full (500 songs).");
+        s.queue.push({
+          key: crypto.randomUUID(),
+          id: it.id,
+          title: String(it.title || "Untitled").slice(0, 200),
+          channel: String(it.channel || "").slice(0, 100),
+          by: who,
+        });
+        if (!s.current) this.advance(now);
+        break;
+      }
+      case "remove":
+        s.queue = s.queue.filter((q) => q.key !== m.key);
+        break;
+      case "clear":
+        if (!s.queue.length) return;
+        s.queue = [];
+        this.note(`${who} cleared the queue`);
+        break;
+      case "move": {
+        const i = s.queue.findIndex((q) => q.key === m.key);
+        const j = i + (m.dir < 0 ? -1 : 1);
+        if (i < 0 || j < 0 || j >= s.queue.length) return;
+        [s.queue[i], s.queue[j]] = [s.queue[j], s.queue[i]];
+        break;
+      }
+      case "moveTo": {
+        // Drag and drop: put a song at a new position in the queue.
+        const i = s.queue.findIndex((q) => q.key === m.key);
+        if (i < 0) return;
+        const j = Math.max(0, Math.min(s.queue.length - 1, Math.floor(Number(m.to) || 0)));
+        if (i === j) return;
+        const [it] = s.queue.splice(i, 1);
+        s.queue.splice(j, 0, it);
+        break;
+      }
+      case "playNow": {
+        const i = s.queue.findIndex((q) => q.key === m.key);
+        if (i < 0) return;
+        const [it] = s.queue.splice(i, 1);
+        s.queue.unshift(it);
+        this.advance(now);
+        break;
+      }
+      case "play":
+        if (!s.current?.id || s.playing) return;
+        s.startedAt = now - s.pausedPos * 1000;
+        s.playing = true;
+        break;
+      case "pause":
+        if (!s.playing) return;
+        s.pausedPos = (now - s.startedAt) / 1000;
+        s.playing = false;
+        break;
+      case "seek": {
+        if (!s.current?.id) return;
+        const pos = Math.max(0, Number(m.pos) || 0);
+        if (s.playing) s.startedAt = now - pos * 1000;
+        else s.pausedPos = pos;
+        break;
+      }
+      case "skip":
+      case "ended":
+        // Keyed so two browsers reporting the same end only advance once.
+        if (!s.current || m.key !== s.current.key) return;
+        this.advance(now);
+        break;
+      default:
+        return;
+    }
+
+    await this.save();
+    this.broadcast();
+    await this.resolveUpcoming();
+  }
+
+  tell(ws, text) {
+    try {
+      ws.send(JSON.stringify({ t: "error", text }));
+    } catch {}
+  }
+
+  async importPlaylist(ws, who, url) {
+    if (this.importing) return this.tell(ws, "Another playlist is being imported. Try again in a few seconds.");
+    this.importing = true;
+    try {
+      const { source, name, items } = await loadPlaylist(this.env, url);
+      const s = this.state;
+      const room = MAX_QUEUE - s.queue.length;
+      if (room <= 0) return this.tell(ws, "The queue is full (500 songs).");
+      const take = items.slice(0, room);
+      for (const it of take) {
+        s.queue.push({
+          key: crypto.randomUUID(),
+          id: it.id || null,
+          title: it.title,
+          channel: it.channel,
+          by: who,
+          src: source,
+        });
+      }
+      if (!s.current) this.advance(Date.now());
+      await this.save();
+      this.importing = false; // done importing; matching songs below can run alongside a new import
+      const extra = items.length > take.length ? ` (the queue only had room for ${take.length})` : "";
+      this.note(`${who} added ${take.length} songs from “${name}”${extra}`);
+      ws.send(JSON.stringify({ t: "imported", count: take.length, name }));
+      this.broadcast();
+      await this.resolveUpcoming();
+    } catch (e) {
+      this.tell(ws, e instanceof UserError ? e.message : "Couldn't import that playlist. Try again.");
+    } finally {
+      this.importing = false;
+    }
+  }
+
+  advance(now) {
+    const s = this.state;
+    if (s.current) s.history = [s.current, ...s.history].slice(0, MAX_HISTORY);
+    s.current = s.queue.shift() || null;
+    s.playing = !!s.current;
+    s.startedAt = now;
+    s.pausedPos = 0;
+  }
+
+  // Find a YouTube video for a song queued by name (from Spotify).
+  async findVideo(item) {
+    const q = `${item.title} ${item.channel}`.trim();
+    const cacheKey = "yt:" + q.toLowerCase();
+    const known = await this.ctx.storage.get(cacheKey);
+    if (known) return known;
+    const [hit] = await ytSearch(this.env, q, 1, true);
+    if (hit) await this.ctx.storage.put(cacheKey, hit.id);
+    return hit?.id || null;
+  }
+
+  // Match the current song (if needed) and the next one, so playback never waits long.
+  async resolveUpcoming() {
+    for (let guard = 0; guard < 5; guard++) {
+      const s = this.state;
+      const c = s.current;
+      if (c && !c.id && !c.err) {
+        if (this.resolving.has(c.key)) return;
+        this.resolving.add(c.key);
+        let id = null, quota = false;
+        try {
+          id = await this.findVideo(c);
+        } catch (e) {
+          quota = e instanceof QuotaError;
+        }
+        this.resolving.delete(c.key);
+        if (s.current?.key !== c.key) continue; // someone skipped meanwhile
+        if (id) {
+          c.id = id;
+          s.startedAt = Date.now();
+          s.pausedPos = 0;
+          s.playing = true;
+        } else if (quota) {
+          c.err = "Today's YouTube search limit is used up, so Spotify songs can't be matched until tomorrow. Paste YouTube links or skip.";
+          s.playing = false;
+        } else {
+          this.note(`Couldn't find “${c.title}” on YouTube, so it was skipped`);
+          this.advance(Date.now());
+        }
+        await this.save();
+        this.broadcast();
+        continue;
+      }
+
+      // Look ahead one song.
+      const n = s.queue[0];
+      if (!n || n.id || n.err || this.resolving.has(n.key)) return;
+      this.resolving.add(n.key);
+      let id = null;
+      try {
+        id = await this.findVideo(n);
+      } catch {}
+      this.resolving.delete(n.key);
+      const live = s.queue.find((q) => q.key === n.key);
+      if (live && id) {
+        live.id = id;
+        await this.save();
+        this.broadcast();
+      }
+      return;
+    }
+  }
+
+  async webSocketClose(ws) {
+    try {
+      ws.close(1000, "bye");
+    } catch {}
+    const att = ws.deserializeAttachment() || {};
+    this.broadcast(ws);
+    if (!att.joined || !att.cid) return;
+    const stillHere = () => this.ctx.getWebSockets().some((w) => w !== ws && w.deserializeAttachment()?.cid === att.cid);
+    if (stillHere()) return; // another tab of the same browser is open
+    // Wait a bit: a page refresh reconnects within a few seconds and shouldn't count as leaving.
+    clearTimeout(this.leaving.get(att.cid));
+    this.leaving.set(
+      att.cid,
+      setTimeout(() => {
+        this.leaving.delete(att.cid);
+        if (!stillHere()) this.note(`${att.name} left`);
+      }, 10000)
+    );
+  }
+
+  async webSocketError(ws) {
+    this.broadcast(ws);
+  }
+
+  // One entry per browser that has joined, even with several tabs open.
+  peerList(leaving) {
+    const byCid = new Map();
+    for (const w of this.ctx.getWebSockets()) {
+      if (w === leaving) continue;
+      const a = w.deserializeAttachment() || {};
+      if (!a.joined) continue;
+      byCid.set(a.cid || Math.random(), { name: a.name || "Guest", cid: a.cid || "" });
+    }
+    return [...byCid.values()];
+  }
+
+  broadcast(leaving) {
+    const sockets = this.ctx.getWebSockets().filter((w) => w !== leaving);
+    const peers = this.peerList(leaving);
+    const msg = JSON.stringify({ t: "state", s: this.state, peers, now: Date.now() });
+    for (const w of sockets) {
+      try {
+        w.send(msg);
+      } catch {}
+    }
+  }
+}

@@ -1,0 +1,799 @@
+{
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => document.querySelectorAll(s);
+  const esc = (s) =>
+    String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const thumb = (id) => `https://i.ytimg.com/vi/${encodeURIComponent(id)}/mqdefault.jpg`;
+  const fmt = (sec) => {
+    sec = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = String(sec % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+  };
+  const store = {
+    get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+  };
+  const icon = (id, size = 16) => `<svg width="${size}" height="${size}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+  const hash = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+  const isNarrow = () => matchMedia("(max-width: 1099px)").matches;
+
+  // ---- Room from the URL (?r=name); make one up if missing ----
+  let room = new URLSearchParams(location.search).get("r") || "";
+  if (!/^[a-z0-9-]{1,40}$/.test(room)) {
+    const words = ["mango", "velvet", "echo", "tidal", "lunar", "pixel", "cobalt", "honey", "static", "orbit"];
+    room = words[(Math.random() * words.length) | 0] + "-" + Math.random().toString(36).slice(2, 7);
+    history.replaceState(null, "", "?r=" + room);
+  }
+  $("#roomName").textContent = room;
+  $("#gateRoom").textContent = "Room " + room;
+
+  // ---- Who am I ----
+  let myName = store.get("sq-name") || "";
+  let cid = store.get("sq-cid");
+  if (!/^[\w-]{8,40}$/.test(cid || "")) {
+    cid = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
+    store.set("sq-cid", cid);
+  }
+  const isMe = (o) => (o?.cid ? o.cid === cid : o?.name === myName);
+
+  // Avatar colours: you are always pink; everyone else gets a steady colour from their id.
+  const TONES = ["#8CCFC9", "#A99BD6", "#C9A27A", "#C9C38A", "#9DB7E0", "#D99A8C"];
+  const avColor = (o) => (isMe(o) ? "#E295B0" : TONES[hash(o?.cid || o?.name || "") % TONES.length]);
+  const initial = (n) => (String(n || "?").trim()[0] || "?");
+  const av = (o, cls = "") => `<span class="av ${cls}" style="background:${avColor(o)}" aria-hidden="true">${esc(initial(o?.name))}</span>`;
+  // Placeholder tile colours for songs without a picture yet (Spotify songs).
+  const TILE = ["#3A2C33", "#4A2A2A", "#24403A", "#2C3550", "#4A3524", "#382A30", "#4A2433", "#253A4A", "#3A3A24"];
+  const tile = (key) => TILE[hash(key) % TILE.length];
+
+  // ---- State ----
+  let S = null, peers = [], offset = 0, ws = null, retry = 0;
+  let listening = store.get("sq-listen") !== "0";
+  let vol = Number(store.get("sq-vol") ?? 80);
+  let player = null, playerReady = false, loadedKey = null;
+  let results = [], importing = false, joined = false, soundLocked = false;
+  let showHistory = false;
+
+  const send = (m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
+  const pos = () => (!S?.current ? 0 : S.playing ? (Date.now() + offset - S.startedAt) / 1000 : S.pausedPos);
+
+  let toastT;
+  function toast(msg) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toastT);
+    toastT = setTimeout(() => t.classList.remove("show"), 2600);
+  }
+
+  // ---- Connection (opens straight away so the join screen can show the room) ----
+  function setConn(on) {
+    const c = $("#conn");
+    c.className = "dot " + (on ? "on" : "off");
+    $("#roomBtn").title = on ? "Connected. Click to copy the invite link." : "Reconnecting…";
+  }
+  function connect() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    ws = new WebSocket(`${proto}://${location.host}/api/room/${room}/ws`);
+    ws.onopen = () => { retry = 0; setConn(true); if (joined) send({ t: "hello", name: myName, cid }); };
+    ws.onmessage = (e) => {
+      let m;
+      try { m = JSON.parse(e.data); } catch { return; }
+      if (m.t === "chatlog") { $("#chatLog").innerHTML = ""; lastChat = null; (m.msgs || []).forEach((x) => addChat(x, true)); return; }
+      if (m.t === "chat") { addChat(m.m); return; }
+      if (m.t === "react") { floatReaction(m.e, isMe(m) ? "you" : m.name); return; }
+      if (m.t === "error") { importing = false; showResults(`<p class="msg">${esc(m.text)}</p>`); toast(m.text); return; }
+      if (m.t === "imported") { importing = false; showResults(""); toast(`Added ${m.count} songs from “${m.name}”`); return; }
+      if (m.t !== "state") return;
+      offset = m.now - Date.now();
+      S = m.s;
+      peers = (m.peers || []).map((p) => (typeof p === "string" ? { name: p } : p));
+      render();
+      sync();
+    };
+    ws.onclose = () => { setConn(false); setTimeout(connect, Math.min(10000, 500 * 2 ** retry++)); };
+  }
+
+  // ---- Tabs (phone) ----
+  let unread = 0;
+  const visible = (el) => !!el && el.offsetParent !== null && getComputedStyle(el).display !== "none";
+  function setTab(name) {
+    document.body.dataset.tab = name;
+    for (const b of $$(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+    if (name === "chat") clearUnread();
+    if (name === "lyrics") lyr.at = -2;
+    closeMenu();
+  }
+  function clearUnread() {
+    unread = 0;
+    $("#unread").hidden = true;
+    const s = $("#chatScroll");
+    s.scrollTop = s.scrollHeight;
+  }
+  $(".tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-tab]");
+    if (b) setTab(b.dataset.tab);
+  });
+  addEventListener("resize", () => {
+    if (visible($(".chat")) && unread) clearUnread();
+    buildWave();
+    lyr.at = -2;
+  });
+
+  // ---- Chat ----
+  const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  let lastChat = null; // to group messages from the same person
+  function addChat(msg, fromLog) {
+    if (!msg) return;
+    const log = $("#chatLog"), box = $("#chatScroll");
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    const li = document.createElement("li");
+    if (!fromLog) li.classList.add("new");
+    if (msg.sys) {
+      li.innerHTML = `<span class="ev">${esc(msg.text)}</span>`;
+      lastChat = null;
+    } else {
+      const who = msg.cid || msg.name;
+      const grouped = lastChat && lastChat.who === who && msg.at - lastChat.at < 3 * 60 * 1000;
+      lastChat = { who, at: msg.at };
+      if (isMe(msg)) {
+        li.innerHTML = `<div class="mine-wrap">${grouped ? "" : `<span class="meta-line">${esc(clock(msg.at))}</span>`}<span class="bubble">${esc(msg.text)}</span></div>`;
+      } else {
+        li.innerHTML = `<div class="other-wrap">${av(msg, grouped ? "ghost" : "")}<div class="other-col">${
+          grouped ? "" : `<span class="meta-line">${esc(msg.name)} · ${esc(clock(msg.at))}</span>`
+        }<span class="bubble">${esc(msg.text)}</span></div></div>`;
+        if (!fromLog && !visible($(".chat"))) {
+          unread++;
+          const b = $("#unread");
+          b.textContent = unread > 9 ? "9+" : String(unread);
+          b.hidden = false;
+        }
+      }
+    }
+    log.append(li);
+    while (log.children.length > 150) log.firstElementChild.remove();
+    $("#chatEmpty").hidden = log.children.length > 0;
+    if (fromLog || nearBottom || (!msg.sys && isMe(msg))) box.scrollTop = box.scrollHeight;
+  }
+  $("#chatForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const inp = $("#chatIn");
+    const text = inp.value.trim();
+    if (!text) return;
+    if (!ws || ws.readyState !== 1) { toast("Not connected. Trying again…"); return; }
+    send({ t: "chat", text });
+    inp.value = "";
+  });
+
+  // ---- Reactions ----
+  function floatReaction(e, name) {
+    const layer = $("#floats");
+    if (layer.childElementCount > 30) return;
+    const el = document.createElement("div");
+    el.className = "float";
+    el.style.right = 6 + Math.random() * 40 + "%";
+    el.style.setProperty("--dx", Math.round(Math.random() * 40 - 20) + "px");
+    const em = document.createElement("span");
+    em.className = "e";
+    em.textContent = e;
+    const nm = document.createElement("span");
+    nm.className = "n";
+    nm.textContent = name;
+    el.append(em, nm);
+    el.addEventListener("animationend", () => el.remove());
+    layer.append(el);
+  }
+  $("#reacts").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-e]");
+    if (!b) return;
+    send({ t: "react", e: b.dataset.e });
+    if (isNarrow()) toggleReacts(false);
+  });
+  function toggleReacts(open) {
+    $("#reacts").classList.toggle("open", open);
+    $("#reactToggle").setAttribute("aria-expanded", String(open));
+  }
+  $("#reactToggle").addEventListener("click", (e) => { e.stopPropagation(); toggleReacts(!$("#reacts").classList.contains("open")); });
+
+  // ---- Lyrics (from LRCLIB) ----
+  const lyr = { key: null, lines: [], synced: false, nudge: 0, at: -2, loading: false };
+  function showNudge() { $("#lyrNudgeVal").textContent = (lyr.nudge > 0 ? "+" : "") + lyr.nudge.toFixed(1) + "s"; }
+  $("#lyrEarlier").addEventListener("click", () => { lyr.nudge += 0.5; showNudge(); lyr.at = -2; });
+  $("#lyrLater").addEventListener("click", () => { lyr.nudge -= 0.5; showNudge(); lyr.at = -2; });
+  function lyricsMessage(text) {
+    $("#lyrLines").innerHTML = "";
+    $("#lyrMsg").textContent = text;
+    $("#lyrMsg").hidden = false;
+    $("#lyrNudge").hidden = true;
+    $("#lyrSrc").hidden = true;
+    $("#lyrKind").textContent = "";
+  }
+  function parseLrc(text) {
+    const out = [];
+    for (const line of String(text).split(/\r?\n/)) {
+      const stamps = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+      if (!stamps.length) continue;
+      const words = line.replace(/\[[^\]]*\]/g, "").trim();
+      for (const s of stamps) out.push({ t: Number(s[1]) * 60 + Number(s[2]), text: words });
+    }
+    return out.sort((a, b) => a.t - b.t);
+  }
+  async function loadLyrics() {
+    const c = S?.current;
+    if (!c?.id || lyr.key === c.key || lyr.loading) return;
+    const dur = playerReady ? player.getDuration() || 0 : 0;
+    if (!dur) return; // song length helps pick the right lyrics, so wait for the video
+    lyr.loading = true;
+    const key = c.key;
+    Object.assign(lyr, { key, lines: [], nudge: 0, at: -2 });
+    showNudge();
+    lyricsMessage("Looking for lyrics…");
+    try {
+      const url = "/api/lyrics?" + new URLSearchParams({ title: c.title, artist: c.channel || "", dur: String(Math.round(dur)) });
+      let r = await fetch(url);
+      if (r.status === 503 && S?.current?.key === key) { await new Promise((ok) => setTimeout(ok, 2500)); r = await fetch(url); }
+      if (S?.current?.key !== key) return;
+      if (r.status === 503) { lyricsMessage("The lyrics service isn't responding right now."); return; }
+      if (!r.ok) { lyricsMessage("No lyrics found for this song."); return; }
+      const d = await r.json();
+      const synced = d.synced ? parseLrc(d.synced) : [];
+      lyr.synced = synced.length > 0;
+      lyr.lines = lyr.synced ? synced : String(d.plain || "").split(/\r?\n/).map((text) => ({ text }));
+      $("#lyrMsg").hidden = true;
+      const ol = $("#lyrLines");
+      ol.className = "lyr-lines" + (lyr.synced ? "" : " plain");
+      ol.innerHTML = lyr.lines.map((l) => `<li>${esc(l.text) || "♪"}</li>`).join("");
+      $("#lyrBody").scrollTop = 0;
+      $("#lyrNudge").hidden = !lyr.synced;
+      $("#lyrKind").textContent = lyr.synced ? "synced" : "not timed";
+      const src = $("#lyrSrc");
+      src.hidden = false;
+      src.innerHTML = `${esc(d.track)} · ${esc(d.artist)} · lyrics from <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a>`;
+    } catch {
+      if (S?.current?.key === key) lyricsMessage("Couldn't load lyrics.");
+    } finally {
+      lyr.loading = false;
+    }
+  }
+  function tickLyrics() {
+    const c = S?.current;
+    if (!c) { if (lyr.key) { lyr.key = null; lyricsMessage("Lyrics show here when a song is playing."); } return; }
+    if (lyr.key !== c.key) {
+      if (!c.id) lyricsMessage("Lyrics show here when a song is playing.");
+      loadLyrics();
+      return;
+    }
+    if (!lyr.synced || !playerReady || !visible($(".lyrics"))) return;
+    const t = (player.getCurrentTime() || 0) + lyr.nudge + 0.25;
+    let i = -1;
+    while (i + 1 < lyr.lines.length && lyr.lines[i + 1].t <= t) i++;
+    if (i === lyr.at) return;
+    lyr.at = i;
+    const items = $("#lyrLines").children;
+    for (let k = 0; k < items.length; k++) {
+      const d = k - i;
+      items[k].className = d === 0 ? "on" : d === -1 ? "p1" : d === 1 ? "n1" : d === 2 ? "n2" : d === 3 ? "n3" : "";
+    }
+    const li = items[Math.max(0, i)];
+    if (li) {
+      const body = $("#lyrBody");
+      body.scrollTop = li.offsetTop - body.clientHeight * 0.45 + li.offsetHeight / 2;
+    }
+  }
+  setInterval(tickLyrics, 250);
+
+  // ---- Up next card on the video (~15 s before the song ends) ----
+  let upShownFor = null;
+  function tickUpNext(dur, p) {
+    const c = S?.current, next = S?.queue?.[0], card = $("#upnext");
+    if (!c || !next || !dur || !S.playing) { if (!card.hidden && (!c || c.key !== upShownFor)) card.hidden = true; return; }
+    if (c.key !== upShownFor && dur - p <= 15 && dur - p > 1) {
+      upShownFor = c.key;
+      const img = $("#upImg");
+      if (next.id) { img.src = thumb(next.id); img.hidden = false; } else img.hidden = true;
+      $("#upTitle").textContent = next.title;
+      $("#upBy").textContent = next.by ? `added by ${next.by}` : next.channel || "";
+      card.hidden = false;
+      setTimeout(() => { if (upShownFor === c.key) card.hidden = true; }, 12000);
+    }
+  }
+  $("#upClose").addEventListener("click", () => { $("#upnext").hidden = true; });
+
+  // ---- YouTube player ----
+  function loadYT() {
+    if (window.YT || document.querySelector('script[src*="iframe_api"]')) return;
+    window.onYouTubeIframeAPIReady = () => {
+      player = new YT.Player("yt", {
+        width: "100%",
+        height: "100%",
+        playerVars: { controls: 0, disablekb: 1, rel: 0, playsinline: 1, iv_load_policy: 3 },
+        events: {
+          onReady: () => { playerReady = true; applySound(); sync(); },
+          onStateChange: (e) => { if (e.data === YT.PlayerState.ENDED && S?.current) send({ t: "ended", key: S.current.key }); },
+          onError: () => {
+            if (!S?.current) return;
+            toast(`Skipped "${S.current.title}": it can't be played here`);
+            send({ t: "ended", key: S.current.key });
+          },
+        },
+      });
+    };
+    const s = document.createElement("script");
+    s.src = "https://www.youtube.com/iframe_api";
+    document.head.append(s);
+  }
+  function applySound() {
+    const btn = $("#soundBtn");
+    btn.setAttribute("aria-pressed", String(listening));
+    $("#unmute").hidden = !(soundLocked && listening && playerReady);
+    if (!playerReady) return;
+    player.setVolume(vol);
+    listening && !soundLocked ? player.unMute() : player.mute();
+  }
+
+  // Keep the local player in step with the room's clock.
+  function sync() {
+    if (!playerReady || !joined) return;
+    const c = S?.current;
+    if (!c || !c.id) {
+      if (loadedKey) { player.stopVideo(); loadedKey = null; }
+      return;
+    }
+    const p = pos();
+    if (loadedKey !== c.key) {
+      loadedKey = c.key;
+      S.playing ? player.loadVideoById(c.id, p) : player.cueVideoById(c.id, p);
+      buildWave();
+      return;
+    }
+    const st = player.getPlayerState();
+    const t = player.getCurrentTime() || 0;
+    if (S.playing) {
+      if (st === 0) return;
+      if (Math.abs(t - p) > 2.5) player.seekTo(p, true);
+      if (st !== 1 && st !== 3) player.playVideo();
+    } else {
+      if (st === 1 || st === 3) player.pauseVideo();
+      if (st === 2 && Math.abs(t - p) > 1) player.seekTo(p, true);
+    }
+  }
+
+  // ---- Waveform seek bar (a decorative shape per song; the fill is real progress) ----
+  let waveFor = null, waveLit = -1;
+  function buildWave() {
+    const bars = $("#waveBars");
+    const w = bars.clientWidth;
+    if (!w) return;
+    const n = Math.max(20, Math.floor(w / 5));
+    const seed = S?.current?.id || "idle";
+    const max = isNarrow() ? 22 : 30;
+    let html = "";
+    for (let i = 0; i < n; i++) {
+      const h = 5 + Math.round(Math.abs(Math.sin(i * 0.61 + (hash(seed) % 7)) * Math.cos(i * 0.17 + 1)) * (max - 6) + (i % 4) * 1.2);
+      html += `<span style="height:${Math.min(max, h)}px"></span>`;
+    }
+    bars.innerHTML = html;
+    waveFor = seed + n;
+    waveLit = -1;
+  }
+  let seeking = false;
+  $("#seek").addEventListener("input", () => { seeking = true; paintWave(Number($("#seek").value) / Number($("#seek").max || 1)); $("#tNow").textContent = fmt(Number($("#seek").value)); });
+  $("#seek").addEventListener("change", () => {
+    seeking = false;
+    if (S?.current?.id) send({ t: "seek", pos: Number($("#seek").value) });
+  });
+  function paintWave(frac) {
+    const bars = $("#waveBars").children;
+    const lit = Math.round(bars.length * Math.max(0, Math.min(1, frac)));
+    if (lit === waveLit) return;
+    waveLit = lit;
+    for (let i = 0; i < bars.length; i++) bars[i].classList.toggle("on", i < lit);
+  }
+  function progress() {
+    const dur = playerReady && S?.current?.id ? player.getDuration() || 0 : 0;
+    const p = Math.min(pos(), dur || pos());
+    if (!seeking) {
+      $("#tNow").textContent = fmt(p);
+      const sk = $("#seek");
+      sk.max = String(Math.max(1, Math.round(dur)));
+      sk.value = String(Math.round(p));
+      sk.disabled = !dur;
+      sk.setAttribute("aria-valuetext", `${fmt(p)} of ${fmt(dur)}`);
+      paintWave(dur ? p / dur : 0);
+    }
+    $("#tDur").textContent = fmt(dur);
+    tickUpNext(dur, p);
+  }
+  setInterval(() => { sync(); progress(); }, 1000);
+
+  // ---- Rendering ----
+  function thumbHtml(it, cls = "qthumb") {
+    return it.id
+      ? `<img class="${cls}" src="${thumb(it.id)}" alt="" loading="lazy">`
+      : `<span class="${cls}" style="background:${tile(it.key)}" title="From Spotify. Matched on YouTube when it's next up.">${icon("note")}</span>`;
+  }
+  const queueRow = (it, i, n) => `
+    <li class="qrow" data-k="${esc(it.key)}">
+      <span class="qlead"><span class="qnum">${i + 1}</span><button type="button" class="qgrip" aria-label="Drag to reorder ${esc(it.title)}" tabindex="-1">${icon("grip", 14)}</button></span>
+      ${thumbHtml(it)}
+      <span class="qtext"><b>${esc(it.title)}</b><span>${esc(it.channel)}${it.by ? ` · ${esc(it.by)}` : ""}</span></span>
+      <span class="qacts">
+        <button type="button" class="go" data-a="now" aria-label="Play now" title="Play now">${icon("play", 14)}</button>
+        <button type="button" data-a="up" aria-label="Move up" title="Move up" ${i === 0 ? "disabled" : ""}>${icon("up")}</button>
+        <button type="button" data-a="down" aria-label="Move down" title="Move down" ${i === n - 1 ? "disabled" : ""}>${icon("down")}</button>
+        <button type="button" data-a="del" aria-label="Remove from queue" title="Remove">${icon("x")}</button>
+      </span>
+      <button type="button" class="qmore" data-a="menu" aria-label="More for ${esc(it.title)}" aria-haspopup="menu">${icon("more", 18)}</button>
+    </li>`;
+  const historyRow = (it) => `
+    <li class="qrow" data-k="${esc(it.key)}">
+      <span class="qlead"></span>
+      ${thumbHtml(it)}
+      <span class="qtext"><b>${esc(it.title)}</b><span>${esc(it.channel)}${it.by ? ` · ${esc(it.by)}` : ""}</span></span>
+      <span class="qacts"><button type="button" class="again" data-a="readd">Add again</button></span>
+    </li>`;
+
+  let renderPending = false;
+  function render() {
+    if (!S) return;
+    if (drag) { renderPending = true; return; } // don't rebuild the list under someone's finger
+    const c = S.current;
+
+    // Now playing
+    $("#npTitle").textContent = c ? c.title : "Nothing yet";
+    const meta = $("#npMeta");
+    if (c) {
+      const byO = { name: c.by, cid: peers.find((p) => p.name === c.by)?.cid };
+      meta.innerHTML = `<span class="src">${esc(c.channel || "")}</span>${c.by ? `<span class="sep"></span><span class="by">added by ${av(byO)}<b>${esc(c.by)}</b></span>` : ""}`;
+    } else meta.textContent = "Add a song and it starts playing for everyone.";
+    $("#idle").hidden = !!c?.id && joined;
+    $("#idleText").textContent = !c
+      ? "Nothing playing yet. Search for a song or paste a playlist link to start the queue."
+      : c.err || (c.id ? "Join the room to listen." : `Finding “${c.title}” on YouTube…`);
+    $("#playBtn").disabled = !c?.id;
+    $("#skipBtn").disabled = !c;
+    $("#playBtn").innerHTML = icon(S.playing ? "pause" : "play", 24);
+    $("#playBtn").setAttribute("aria-label", S.playing ? "Pause" : "Play");
+    $("#eq").classList.toggle("paused", !(c && S.playing));
+    $("#disc").classList.toggle("spin", !!(c && S.playing));
+    document.title = c ? `${c.title} · Song Queue` : "Song Queue";
+    if (waveFor !== (c?.id || "idle") + $("#waveBars").childElementCount) buildWave();
+
+    // Up next (dock)
+    const nx = S.queue[0];
+    $("#nextTitle").textContent = nx ? nx.title : "Nothing queued";
+    $("#nextBy").textContent = nx ? (nx.by ? `added by ${nx.by}` : nx.channel) : "Add a song to keep it going";
+    $("#nextThumb").innerHTML = nx?.id ? `<img src="${thumb(nx.id)}" alt="">` : icon("note", 18);
+    $("#nextThumb").style.background = nx && !nx.id ? tile(nx.key) : "";
+
+    // Queue / history
+    const n = S.queue.length;
+    $("#queue").innerHTML = S.queue.map((it, i) => queueRow(it, i, n)).join("");
+    $("#history").innerHTML = S.history.map(historyRow).join("");
+    $("#count").textContent = String(n);
+    $("#count").hidden = !n || showHistory;
+    $("#tabCount").textContent = String(n);
+    $("#tabCount").hidden = !n;
+    $("#queue").hidden = showHistory;
+    $("#emptyQ").hidden = showHistory || n > 0;
+    $("#history").hidden = !showHistory;
+    $("#emptyH").hidden = !showHistory || S.history.length > 0;
+    $("#qTitle").textContent = showHistory ? "Recently played" : "Up next";
+    $("#clearBtn").hidden = showHistory || n < 2;
+
+    // People
+    const ps = [...peers].sort((a, b) => isMe(b) - isMe(a));
+    const shown = ps.slice(0, 4);
+    $("#avatars").innerHTML = shown.map((p) => `<span class="av" style="background:${avColor(p)}" title="${esc(p.name)}${isMe(p) ? " (you)" : ""}">${esc(initial(p.name))}</span>`).join("") +
+      (ps.length > 4 ? `<span class="av more">+${ps.length - 4}</span>` : "");
+    const listeningTxt = `${ps.length} listening`;
+    $("#listening").textContent = listeningTxt;
+    $("#mListening").textContent = ` · ${listeningTxt}`;
+    $("#peopleBtn").setAttribute("aria-label", `${ps.map((p) => p.name).join(", ") || "Nobody"} in this room. Change your name`);
+    $("#peers").innerHTML = ps
+      .map((p) => `<li class="${isMe(p) ? "me" : ""}">${av(p)}${esc(p.name)}${isMe(p) ? ` <span class="you">you</span>` : ""}</li>`)
+      .join("");
+
+    // Join screen
+    if (!$("#gate").hidden) {
+      $("#gateRoom").textContent = `Room ${room} · ${listeningTxt}`;
+      $("#gateNow").hidden = !c || $("#gate").classList.contains("rename");
+      if (c) {
+        $("#gateSong").textContent = c.title;
+        $("#gateBy").textContent = `${c.by ? `added by ${c.by}` : c.channel}${n ? ` · ${n} more up next` : ""}`;
+        $("#gateThumb").innerHTML = c.id ? `<img src="${thumb(c.id)}" alt="">` : icon("note", 18);
+      }
+    }
+    progress();
+  }
+
+  // ---- Search / add ----
+  function parseId(s) {
+    const m = s.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/);
+    return m ? m[1] : null;
+  }
+  function showResults(html) { $("#results").innerHTML = html; }
+  function renderResults() {
+    showResults(
+      `<div class="rhead"><span>Results</span><button type="button" class="ibtn" data-a="close" aria-label="Close results">${icon("x")}</button></div>` +
+        results.map((it, i) => `
+          <div class="res">
+            <img src="${thumb(it.id)}" alt="" loading="lazy">
+            <span class="qtext"><b>${esc(it.title)}</b><span>${esc(it.channel)}</span></span>
+            <button class="add" type="button" data-i="${i}" ${it.added ? "disabled" : ""}>${it.added ? "Added" : "Add"}</button>
+          </div>`).join("")
+    );
+  }
+  function add(item) {
+    send({ t: "add", item: { id: item.id, title: item.title, channel: item.channel } });
+    toast(`Added "${item.title}"`);
+  }
+  async function runSearch(input) {
+    const q = input.value.trim();
+    if (!q) return;
+    try {
+      const id = parseId(q);
+      const isPlaylist = /(open\.spotify\.com\/(intl-[\w-]+\/)?|spotify:)(playlist|album)[/:]/.test(q) || (/[?&]list=/.test(q) && !id);
+      if (isPlaylist) {
+        if (!ws || ws.readyState !== 1) throw new Error("Not connected. Try again in a moment.");
+        importing = true;
+        send({ t: "import", url: q });
+        input.value = "";
+        showResults(`<p class="msg">Importing playlist… big ones take a few seconds.</p>`);
+        setTimeout(() => { importing = false; }, 30000);
+        return;
+      }
+      if (id) {
+        const r = await fetch("/api/lookup?id=" + id);
+        if (!r.ok) throw new Error("That link doesn't point to a playable YouTube video.");
+        add(await r.json());
+        input.value = "";
+        showResults("");
+        return;
+      }
+      showResults(`<p class="msg">Searching…</p>`);
+      const r = await fetch("/api/search?q=" + encodeURIComponent(q));
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 501) {
+        showResults(`<p class="msg">Search isn't set up on this site yet. You can still
+          <a href="https://www.youtube.com/results?search_query=${encodeURIComponent(q)}" target="_blank" rel="noopener">find it on YouTube</a> and paste the link here.</p>`);
+        return;
+      }
+      if (!r.ok) throw new Error(/quota/i.test(d.error || "") ? "Today's YouTube search limit is used up. Paste a YouTube link instead." : "Search failed. Try again, or paste a YouTube link.");
+      results = d.items || [];
+      if (!results.length) { showResults(`<p class="msg">No videos found for that.</p>`); return; }
+      renderResults();
+    } catch (err) {
+      showResults(`<p class="msg">${esc(err.message)}</p>`);
+    }
+  }
+  for (const f of $$(".searchForm")) f.addEventListener("submit", (e) => { e.preventDefault(); runSearch(f.querySelector("input")); });
+  $("#results").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.a === "close") { showResults(""); return; }
+    const it = results[Number(b.dataset.i)];
+    if (!it) return;
+    add(it);
+    it.added = true;
+    renderResults();
+  });
+  // "/" jumps to search; Escape closes results and menus.
+  addEventListener("keydown", (e) => {
+    const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName);
+    if (e.key === "/" && !typing && !isNarrow()) { e.preventDefault(); $("#q").focus(); }
+    if (e.key === "Escape") { showResults(""); closeMenu(); toggleReacts(false); }
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#results, .searchForm") && $("#results").innerHTML && !isNarrow()) showResults("");
+    if (!e.target.closest("#rowMenu, .qmore")) closeMenu();
+    if (!e.target.closest("#reacts, #reactToggle")) toggleReacts(false);
+  });
+
+  // ---- Queue actions ----
+  function act(a, key) {
+    if (a === "up" || a === "down") send({ t: "move", key, dir: a === "up" ? -1 : 1 });
+    else if (a === "top") moveLocal(key, 0);
+    else if (a === "now") send({ t: "playNow", key });
+    else if (a === "del") send({ t: "remove", key });
+    else if (a === "readd") { const it = S.history.find((h) => h.key === key); if (it) add(it); }
+  }
+  function listClick(e) {
+    const b = e.target.closest("button[data-a]");
+    const li = e.target.closest("li[data-k]");
+    if (!b || !li || b.classList.contains("qgrip")) return;
+    if (b.dataset.a === "menu") { openMenu(b, li.dataset.k); return; }
+    act(b.dataset.a, li.dataset.k);
+  }
+  $("#queue").addEventListener("click", listClick);
+  $("#history").addEventListener("click", listClick);
+  $("#histBtn").addEventListener("click", () => {
+    showHistory = !showHistory;
+    $("#histBtn").setAttribute("aria-pressed", String(showHistory));
+    render();
+  });
+
+  // Phone: ⋮ menu per song
+  let menuKey = null;
+  function openMenu(btn, key) {
+    const m = $("#rowMenu");
+    menuKey = key;
+    const i = S.queue.findIndex((q) => q.key === key);
+    m.querySelector('[data-a="top"]').hidden = i <= 0;
+    m.querySelector('[data-a="up"]').hidden = i <= 0;
+    m.querySelector('[data-a="down"]').hidden = i >= S.queue.length - 1;
+    m.hidden = false;
+    const r = btn.getBoundingClientRect();
+    const mh = m.offsetHeight, mw = m.offsetWidth;
+    m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + "px";
+    m.style.top = (r.bottom + mh + 8 > innerHeight ? r.top - mh - 4 : r.bottom + 4) + "px";
+    m.querySelector("button:not([hidden])").focus();
+  }
+  function closeMenu() { $("#rowMenu").hidden = true; menuKey = null; }
+  $("#rowMenu").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-a]");
+    if (b && menuKey) act(b.dataset.a, menuKey);
+    closeMenu();
+  });
+
+  // Two taps to clear, so a stray click doesn't wipe a 200-song import.
+  let clearArmed = 0;
+  $("#clearBtn").addEventListener("click", (e) => {
+    const b = e.currentTarget;
+    if (Date.now() - clearArmed < 3000) { send({ t: "clear" }); clearArmed = 0; b.textContent = "Clear"; return; }
+    clearArmed = Date.now();
+    b.textContent = "Tap again to clear";
+    setTimeout(() => { b.textContent = "Clear"; }, 3000);
+  });
+
+  // ---- Drag and drop to reorder (mouse and touch, from the grip) ----
+  let drag = null;
+  function moveLocal(key, to) {
+    const i = S.queue.findIndex((q) => q.key === key);
+    if (i < 0 || i === to) return;
+    const [it] = S.queue.splice(i, 1);
+    S.queue.splice(to, 0, it);
+    render();
+    send({ t: "moveTo", key, to });
+  }
+  $("#queue").addEventListener("pointerdown", (e) => {
+    const grip = e.target.closest(".qgrip");
+    if (!grip || e.button > 0 || showHistory) return;
+    const li = grip.closest("li");
+    const list = $("#queue");
+    const rows = [...list.children];
+    const idx = rows.indexOf(li);
+    if (idx < 0) return;
+    e.preventDefault();
+    const rects = rows.map((r) => r.getBoundingClientRect());
+    const box = $("#qScroll");
+    drag = {
+      li, rows, rects, idx, to: idx, key: li.dataset.k, id: e.pointerId,
+      startY: e.clientY, y: e.clientY, box, startScroll: box.scrollTop,
+      step: rows.length > 1 ? Math.abs(rects[Math.min(1, rows.length - 1)].top - rects[0].top) || rects[idx].height : rects[idx].height,
+      raf: 0,
+    };
+    li.classList.add("dragging");
+    list.classList.add("is-dragging");
+    document.body.classList.add("grabbing");
+    try { grip.setPointerCapture(e.pointerId); } catch {}
+    drag.raf = requestAnimationFrame(dragFrame);
+  });
+  addEventListener("pointermove", (e) => { if (drag && e.pointerId === drag.id) drag.y = e.clientY; });
+  addEventListener("pointerup", (e) => { if (drag && e.pointerId === drag.id) endDrag(true); });
+  addEventListener("pointercancel", (e) => { if (drag && e.pointerId === drag.id) endDrag(false); });
+
+  function dragFrame() {
+    if (!drag) return;
+    const d = drag, box = d.box, br = box.getBoundingClientRect();
+    // Scroll the list when dragging near its top or bottom edge.
+    const edge = 56;
+    if (d.y < br.top + edge) box.scrollTop -= Math.ceil((br.top + edge - d.y) / 6);
+    else if (d.y > br.bottom - edge) box.scrollTop += Math.ceil((d.y - (br.bottom - edge)) / 6);
+    const sd = box.scrollTop - d.startScroll;
+    const dy = d.y - d.startY + sd;
+    d.li.style.transform = `translateY(${dy}px)`;
+    // Where would the dragged row's centre land?
+    const centre = d.rects[d.idx].top + d.rects[d.idx].height / 2 + dy;
+    let to = d.idx;
+    for (let i = d.idx + 1; i < d.rects.length; i++) if (centre > d.rects[i].top + d.rects[i].height / 2) to = i;
+    for (let i = d.idx - 1; i >= 0; i--) if (centre < d.rects[i].top + d.rects[i].height / 2) to = i;
+    if (to !== d.to) {
+      d.to = to;
+      d.rows.forEach((r, i) => {
+        if (i === d.idx) return;
+        const shift = d.idx < i && i <= to ? -d.step : to <= i && i < d.idx ? d.step : 0;
+        r.style.transform = shift ? `translateY(${shift}px)` : "";
+      });
+    }
+    d.raf = requestAnimationFrame(dragFrame);
+  }
+  function endDrag(commit) {
+    const d = drag;
+    if (!d) return;
+    cancelAnimationFrame(d.raf);
+    drag = null;
+    $("#queue").classList.remove("is-dragging");
+    document.body.classList.remove("grabbing");
+    d.li.classList.remove("dragging");
+    d.rows.forEach((r) => { r.style.transform = ""; });
+    if (commit && d.to !== d.idx) moveLocal(d.key, d.to);
+    else if (renderPending) render();
+    renderPending = false;
+  }
+
+  // ---- Controls ----
+  $("#playBtn").addEventListener("click", () => send({ t: S?.playing ? "pause" : "play" }));
+  $("#skipBtn").addEventListener("click", () => S?.current && send({ t: "skip", key: S.current.key }));
+  $("#soundBtn").addEventListener("click", () => {
+    listening = !listening;
+    store.set("sq-listen", listening ? "1" : "0");
+    applySound();
+  });
+  $("#vol").value = vol;
+  $("#vol").addEventListener("input", (e) => { vol = Number(e.target.value); store.set("sq-vol", String(vol)); applySound(); });
+  async function copyInvite() {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      toast("Invite link copied. Send it to your friend.");
+    } catch {
+      toast(location.href);
+    }
+  }
+  $("#invite").addEventListener("click", copyInvite);
+  $("#roomBtn").addEventListener("click", copyInvite);
+
+  // ---- Joining ----
+  // First visit: ask for a name (that click also lets the browser play sound).
+  // Later visits: join straight away, muted until the first click (browser rule).
+  function join() {
+    $("#gate").hidden = true;
+    $("#gate").classList.remove("rename");
+    if (joined) { send({ t: "hello", name: myName, cid }); render(); return; }
+    joined = true;
+    send({ t: "hello", name: myName, cid });
+    loadYT();
+    render();
+  }
+  $("#name").value = myName;
+  $("#gateForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    myName = $("#name").value.trim().slice(0, 24) || "Guest";
+    store.set("sq-name", myName);
+    soundLocked = false;
+    join();
+  });
+  function openRename() {
+    const g = $("#gate");
+    g.classList.add("rename");
+    $("#gateTitle").textContent = "Change your name";
+    $("#gateText").textContent = "Everyone in the room sees the new name.";
+    $("#gateBtn").textContent = "Save";
+    $("#gateNote").hidden = true;
+    $("#gateNow").hidden = true;
+    g.hidden = false;
+    $("#name").focus();
+    $("#name").select();
+  }
+  $("#rename").addEventListener("click", openRename);
+  $("#peopleBtn").addEventListener("click", () => { if (joined) openRename(); });
+  $("#gate").addEventListener("click", (e) => { if (e.target.id === "gate" && joined) $("#gate").hidden = true; });
+
+  function unlockSound() {
+    if (!soundLocked) return;
+    soundLocked = false;
+    applySound();
+    sync();
+  }
+  document.addEventListener("pointerdown", unlockSound, true);
+  document.addEventListener("keydown", unlockSound, true);
+  $("#unmute").addEventListener("click", unlockSound);
+
+  setTab("queue");
+  connect();
+  if (myName) {
+    soundLocked = true;
+    join();
+  } else {
+    $("#name").focus();
+  }
+}

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111013">
+<title>Song Queue</title>
+<meta name="description" content="A shared YouTube song queue for you and your friends.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2318161B'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23E295B0'/%3E%3Ccircle cx='16' cy='16' r='1.5' fill='%23111013'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Funnel+Display:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body data-tab="queue">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4.2" height="14" rx="1.2" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.2" fill="currentColor"/></symbol>
+  <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 6.2v11.6a.9.9 0 0 0 1.4.75l8.3-5.8a.9.9 0 0 0 0-1.5L6.4 5.45A.9.9 0 0 0 5 6.2Z" fill="currentColor"/><rect x="16.4" y="5.5" width="2.8" height="13" rx="1" fill="currentColor"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z" fill="currentColor"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z" fill="currentColor"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4.5 11.2 19 4.6c.8-.36 1.6.44 1.24 1.24L13.6 20.3c-.4.86-1.65.75-1.88-.17l-1.3-5.3a1 1 0 0 0-.7-.72l-5.06-1.4c-.9-.25-1-1.5-.16-1.9Z" fill="currentColor"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></g></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></g></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></g></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></g></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></g></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="12" cy="5.5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="18.5" r="1.7"/></g></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></g></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-smile" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4 4 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/></g></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/></g></symbol>
+</svg>
+
+<div class="glow g1" aria-hidden="true"></div>
+<div class="glow g2" aria-hidden="true"></div>
+
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <span class="disc" id="disc" aria-hidden="true"></span>
+      <div class="brand-text">
+        <span class="logo">Song Queue</span>
+        <button id="roomBtn" class="room-btn" type="button" aria-label="Copy invite link">
+          <span id="conn" class="dot" aria-hidden="true"></span><span id="roomName"></span><span id="mListening" class="m-only"></span>
+          <svg class="d-only" width="13" height="13"><use href="#i-copy"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <form class="search searchForm d-only" role="search">
+      <label for="q" class="sr">Search songs or paste a link</label>
+      <svg class="search-ico" width="18" height="18"><use href="#i-search"/></svg>
+      <input id="q" type="search" placeholder="Search songs, or paste a YouTube, YT Music or Spotify link" autocomplete="off" enterkeyhint="search">
+      <kbd aria-hidden="true">/</kbd>
+    </form>
+
+    <div class="top-right">
+      <button id="peopleBtn" class="people" type="button" aria-label="People in this room">
+        <span id="avatars" class="avatars"></span><span id="listening" class="listening d-only"></span>
+      </button>
+      <button id="invite" class="invite" type="button" aria-label="Copy invite link"><svg width="17" height="17"><use href="#i-link"/></svg><span class="d-only">Invite a friend</span></button>
+    </div>
+  </header>
+
+  <main class="body">
+    <section class="stage" aria-label="Now playing">
+      <div class="stage-top">
+      <div class="screen">
+        <div id="yt"></div>
+        <div id="floats" class="floats" aria-hidden="true"></div>
+        <button id="unmute" class="unmute" type="button" hidden><svg width="18" height="18"><use href="#i-sound"/></svg>Tap to turn on sound</button>
+        <div id="upnext" class="upnext" role="status" hidden>
+          <img id="upImg" alt="">
+          <div class="upnext-text"><span class="upnext-label">Up next</span><b id="upTitle"></b><span id="upBy"></span></div>
+          <button id="upClose" type="button" aria-label="Hide"><svg width="14" height="14"><use href="#i-x"/></svg></button>
+        </div>
+        <div id="idle" class="idle">
+          <svg width="40" height="40"><use href="#i-video"/></svg>
+          <p id="idleText">Nothing playing yet. Search for a song or paste a playlist link to start the queue.</p>
+        </div>
+      </div>
+
+      <div class="np">
+        <div class="np-text">
+          <div class="np-label"><span class="eq" id="eq" aria-hidden="true"><span></span><span></span><span></span></span>Now playing</div>
+          <h1 id="npTitle">Nothing yet</h1>
+          <p id="npMeta" class="np-meta"></p>
+        </div>
+        <button id="reactToggle" class="react-toggle m-only" type="button" aria-expanded="false" aria-label="React to this song"><svg width="20" height="20"><use href="#i-smile"/></svg></button>
+        <div class="reacts" id="reacts" role="group" aria-label="React to this song">
+          <button type="button" data-e="🔥" aria-label="Fire">🔥</button>
+          <button type="button" data-e="❤️" aria-label="Love">❤️</button>
+          <button type="button" data-e="😂" aria-label="Laugh">😂</button>
+          <button type="button" data-e="👏" aria-label="Clap">👏</button>
+          <button type="button" data-e="😍" aria-label="Heart eyes">😍</button>
+          <button type="button" data-e="🕺" aria-label="Dance">🕺</button>
+        </div>
+      </div>
+
+      </div>
+
+      <section class="lyrics card pane" data-pane="lyrics" aria-label="Lyrics">
+        <div class="card-head">
+          <div class="ttl"><h2>Lyrics</h2><span id="lyrKind" class="kind"></span></div>
+          <div class="timing" id="lyrNudge" role="group" aria-label="Lyrics timing" hidden>
+            <button type="button" id="lyrEarlier" title="Lyrics are late: show them earlier">Earlier</button>
+            <span id="lyrNudgeVal">0.0s</span>
+            <button type="button" id="lyrLater" title="Lyrics are early: show them later">Later</button>
+          </div>
+        </div>
+        <div id="lyrBody" class="lyr-body">
+          <p id="lyrMsg" class="lyr-msg">Lyrics show here when a song is playing.</p>
+          <ol id="lyrLines" class="lyr-lines"></ol>
+        </div>
+        <p id="lyrSrc" class="lyr-src" hidden></p>
+      </section>
+    </section>
+
+    <nav class="tabs" role="tablist" aria-label="Panels">
+      <button type="button" role="tab" data-tab="queue" aria-selected="true">Up next <span id="tabCount" class="tbadge grey" hidden></span></button>
+      <button type="button" role="tab" data-tab="chat" aria-selected="false">Chat <span id="unread" class="tbadge" hidden></span></button>
+      <button type="button" role="tab" data-tab="lyrics" class="m-only" aria-selected="false">Lyrics</button>
+    </nav>
+
+    <section class="queue card pane" data-pane="queue" aria-label="Up next">
+      <form class="search searchForm m-only" role="search">
+        <label for="mq" class="sr">Search songs or paste a link</label>
+        <svg class="search-ico" width="17" height="17"><use href="#i-search"/></svg>
+        <input id="mq" type="search" placeholder="Search or paste a link" autocomplete="off" enterkeyhint="search">
+      </form>
+      <div id="results" class="results" aria-live="polite"></div>
+      <div class="card-head">
+        <div class="ttl"><h2 id="qTitle">Up next</h2><span id="count" class="pill" hidden></span></div>
+        <div class="head-acts">
+          <button id="histBtn" class="ibtn" type="button" aria-pressed="false" aria-label="Recently played" title="Recently played"><svg width="18" height="18"><use href="#i-history"/></svg></button>
+          <button id="clearBtn" class="ibtn text" type="button" hidden>Clear</button>
+        </div>
+      </div>
+      <div class="qscroll scrolly" id="qScroll">
+        <ol id="queue" class="qlist"></ol>
+        <p id="emptyQ" class="empty">The queue is empty. Search for a song, or paste a playlist or album link to add up to 200 songs at once.</p>
+        <ol id="history" class="qlist hist" hidden></ol>
+        <p id="emptyH" class="empty" hidden>Nothing has played yet.</p>
+      </div>
+      <p class="card-foot d-only">Drag to reorder. Paste a playlist or album link to add up to 200 songs.</p>
+    </section>
+
+    <section class="chat card pane" data-pane="chat" aria-label="Room chat">
+      <div class="room-head d-only">
+        <div class="card-head flush">
+          <h2>Room</h2>
+          <button id="rename" class="ibtn text" type="button"><svg width="14" height="14"><use href="#i-pen"/></svg>Change name</button>
+        </div>
+        <ul id="peers" class="peers" aria-label="People in this room"></ul>
+      </div>
+      <div class="chat-scroll scrolly" id="chatScroll">
+        <p id="chatEmpty" class="chat-empty">No messages yet. Say hi.</p>
+        <ol id="chatLog" class="chat-log" aria-live="polite"></ol>
+      </div>
+      <form id="chatForm" class="chat-form">
+        <label for="chatIn" class="sr">Message</label>
+        <input id="chatIn" maxlength="500" placeholder="Message the room" autocomplete="off" enterkeyhint="send">
+        <button class="send" type="submit" aria-label="Send"><svg width="18" height="18"><use href="#i-send"/></svg></button>
+      </form>
+    </section>
+  </main>
+
+
+  <div class="dock">
+    <div class="next d-only">
+      <span class="next-thumb" id="nextThumb"><svg width="18" height="18"><use href="#i-note"/></svg></span>
+      <span class="next-text"><span class="next-label">Next</span><b id="nextTitle">Nothing queued</b><span id="nextBy">Add a song to keep it going</span></span>
+    </div>
+    <div class="transport">
+      <div class="tbtns">
+        <button id="playBtn" class="play" type="button" aria-label="Play" disabled><svg width="24" height="24"><use href="#i-play"/></svg></button>
+        <button id="skipBtn" class="skip" type="button" aria-label="Skip to next song" disabled><svg width="20" height="20"><use href="#i-skip"/></svg></button>
+      </div>
+      <span id="tNow" class="t now">0:00</span>
+      <div class="wave" id="wave">
+        <div id="waveBars" class="bars" aria-hidden="true"></div>
+        <label for="seek" class="sr">Seek</label>
+        <input id="seek" class="seek" type="range" min="0" max="100" value="0" step="1" disabled>
+      </div>
+      <span id="tDur" class="t dur">0:00</span>
+    </div>
+    <div class="dock-right">
+      <button id="soundBtn" class="sound" type="button" aria-pressed="true" title="Play sound on this device">
+        <svg width="18" height="18"><use href="#i-sound"/></svg>Sound here<span class="switch" aria-hidden="true"><span></span></span>
+      </button>
+      <label class="vol d-only"><span class="sr">Volume</span><svg width="18" height="18"><use href="#i-vol"/></svg><input id="vol" type="range" min="0" max="100" value="80"></label>
+    </div>
+  </div>
+</div>
+
+<div id="rowMenu" class="menu" role="menu" hidden>
+  <button type="button" role="menuitem" data-a="now">Play now</button>
+  <button type="button" role="menuitem" data-a="top">Move to top</button>
+  <button type="button" role="menuitem" data-a="up">Move up</button>
+  <button type="button" role="menuitem" data-a="down">Move down</button>
+  <button type="button" role="menuitem" data-a="del" class="danger">Remove</button>
+</div>
+
+<div id="gate" class="gate">
+  <div class="gate-art" aria-hidden="true"><span class="record"><span><span></span></span></span></div>
+  <form id="gateForm" class="gate-card">
+    <div class="gate-intro">
+      <span class="gate-room"><span class="dot on" aria-hidden="true"></span><span id="gateRoom"></span></span>
+      <h2 id="gateTitle">You're invited to the queue</h2>
+      <p id="gateText">Pick a name so everyone knows who added what. This browser remembers you next time.</p>
+    </div>
+    <div id="gateNow" class="gate-now" hidden>
+      <span class="gate-thumb" id="gateThumb"><svg width="18" height="18"><use href="#i-note"/></svg></span>
+      <span class="gate-now-text"><span class="gate-now-label">Playing now</span><b id="gateSong"></b><span id="gateBy"></span></span>
+    </div>
+    <div class="gate-field">
+      <label for="name">Your name</label>
+      <input id="name" maxlength="24" placeholder="e.g. yudee" required autocomplete="nickname">
+      <button class="gate-btn" id="gateBtn">Join the room</button>
+    </div>
+    <p class="gate-note" id="gateNote">Anyone with this link can join.</p>
+  </form>
+</div>
+
+<div id="toast" class="toast" role="status"></div>
+<script src="/app.js"></script>
+</body>
+</html>
