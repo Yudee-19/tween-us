@@ -466,11 +466,13 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; user-select: none 
   .chat-scroll { padding: 12px 14px }
   .chat-form { padding: 10px 12px }
 
-  .stage-top { flex: none; display: flex; align-items: flex-end; gap: 28px }
-  .screen { flex: none; width: min(calc(100cqw - 328px), calc((100cqh - 236px) * 16 / 9)); max-width: none }
-  .np { flex: 1; min-width: 0; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 18px; padding-bottom: 2px }
+  .stage-top { flex: none; display: flex; align-items: flex-end; gap: 20px }
+  .screen { flex: none; width: min(calc(100cqw - 264px), calc((100cqh - 236px) * 16 / 9)); max-width: none }
+  .np { flex: 1; min-width: 0; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 12px; padding-bottom: 2px }
   .np-text { flex: none; width: 100% }
-  #npTitle { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; font-size: clamp(24px, 2.6cqw, 36px); line-height: 1.12 }
+  #npTitle { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; font-size: clamp(20px, 2.1cqw, 28px); line-height: 1.15 }
+  .np-meta { font-size: 13px }
+  .np .reacts button { width: 34px; height: 34px; font-size: 17px }
   .np-meta { flex-wrap: wrap; white-space: normal; row-gap: 4px }
   .reacts { flex-wrap: wrap }
   .lyrics { flex: 1 1 0; min-height: 0 }
