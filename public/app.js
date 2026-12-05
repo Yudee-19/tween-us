@@ -16,6 +16,8 @@
   const icon = (id, size = 16) => `<svg width="${size}" height="${size}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
   const hash = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
   const isNarrow = () => matchMedia("(max-width: 1099px)").matches;
+  // The laptop zoom factor set in index.html (1 = not zoomed).
+  const zoom = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--z")) || 1;
 
   // ---- Room from the URL (?r=name); make one up if missing ----
   let room = new URLSearchParams(location.search).get("r") || "";
@@ -622,10 +624,11 @@
     m.querySelector('[data-a="up"]').hidden = i <= 0;
     m.querySelector('[data-a="down"]').hidden = i >= S.queue.length - 1;
     m.hidden = false;
-    const r = btn.getBoundingClientRect();
-    const mh = m.offsetHeight, mw = m.offsetWidth;
-    m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + "px";
-    m.style.top = (r.bottom + mh + 8 > innerHeight ? r.top - mh - 4 : r.bottom + 4) + "px";
+    // Work in screen pixels, then convert back to the page's own (zoomed) pixels.
+    const z = zoom(), r = btn.getBoundingClientRect();
+    const mh = m.offsetHeight * z, mw = m.offsetWidth * z;
+    m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) / z + "px";
+    m.style.top = (r.bottom + mh + 8 > innerHeight ? r.top - mh - 4 : r.bottom + 4) / z + "px";
     m.querySelector("button:not([hidden])").focus();
   }
   function closeMenu() { $("#rowMenu").hidden = true; menuKey = null; }
@@ -646,6 +649,8 @@
   });
 
   // ---- Drag and drop to reorder (mouse and touch, from the grip) ----
+  // Pointer and getBoundingClientRect positions are screen pixels; transforms and
+  // scrollTop are the page's own pixels, which the laptop zoom (--z) scales.
   let drag = null;
   function moveLocal(key, to) {
     const i = S.queue.findIndex((q) => q.key === key);
@@ -689,9 +694,10 @@
     const edge = 56;
     if (d.y < br.top + edge) box.scrollTop -= Math.ceil((br.top + edge - d.y) / 6);
     else if (d.y > br.bottom - edge) box.scrollTop += Math.ceil((d.y - (br.bottom - edge)) / 6);
-    const sd = box.scrollTop - d.startScroll;
-    const dy = d.y - d.startY + sd;
-    d.li.style.transform = `translateY(${dy}px)`;
+    const z = zoom();
+    const sd = (box.scrollTop - d.startScroll) * z;
+    const dy = d.y - d.startY + sd; // screen pixels
+    d.li.style.transform = `translateY(${dy / z}px)`;
     // Where would the dragged row's centre land?
     const centre = d.rects[d.idx].top + d.rects[d.idx].height / 2 + dy;
     let to = d.idx;
@@ -702,7 +708,7 @@
       d.rows.forEach((r, i) => {
         if (i === d.idx) return;
         const shift = d.idx < i && i <= to ? -d.step : to <= i && i < d.idx ? d.step : 0;
-        r.style.transform = shift ? `translateY(${shift}px)` : "";
+        r.style.transform = shift ? `translateY(${shift / z}px)` : "";
       });
     }
     d.raf = requestAnimationFrame(dragFrame);

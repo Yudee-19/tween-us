@@ -47,7 +47,8 @@ svg { flex: none }
 .g1 { top: -260px; left: -160px; width: 980px; height: 760px; background: radial-gradient(closest-side, var(--pink), transparent); opacity: .16 }
 .g2 { top: 120px; left: 420px; width: 520px; height: 420px; background: radial-gradient(closest-side, #C9A27A, transparent); opacity: .07 }
 
-.app { position: relative; z-index: 1; height: 100dvh; display: flex; flex-direction: column; overflow: hidden }
+/* Under the laptop zoom (--z, set in index.html) viewport units are scaled too, so divide them back. */
+.app { position: relative; z-index: 1; height: calc(100dvh / var(--z, 1)); display: flex; flex-direction: column; overflow: hidden }
 
 /* ---------- Header ---------- */
 .top { flex: none; height: 76px; display: flex; align-items: center; gap: 20px; padding: 0 24px }
@@ -104,7 +105,7 @@ kbd { position: absolute; right: 12px; min-width: 28px; height: 26px; display: g
 
 /* ---------- Stage ---------- */
 .stage { min-height: 0; display: flex; flex-direction: column; gap: 16px }
-.screen { position: relative; flex: none; width: 100%; max-width: calc((100dvh - 360px) * 16 / 9); aspect-ratio: 16 / 9; border-radius: 22px; overflow: hidden; background: #000;
+.screen { position: relative; flex: none; width: 100%; max-width: calc((100dvh / var(--z, 1) - 360px) * 16 / 9); aspect-ratio: 16 / 9; border-radius: 22px; overflow: hidden; background: #000;
   box-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 40px 90px -30px rgba(0,0,0,.6) }
 #yt, .screen iframe { position: absolute; inset: 0; width: 100%; height: 100% }
 .idle { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px; text-align: center; color: var(--dim); font-size: 13px;
@@ -487,14 +488,14 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; user-select: none 
   .play { width: 52px; height: 52px }
   .next-thumb { width: 48px; height: 48px }
 }
-@media (min-width: 1700px) {
-  .body { grid-template-columns: minmax(0, 1fr) 384px 328px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "stage queue chat"; row-gap: 0 }
-  /* Side by side there's room again for the people chips and the hint line. */
-  .queue .card-foot { display: block }
-  .chat .room-head { padding: 16px 16px 12px 20px }
-  .chat .room-head .peers { display: flex }
-  .chat-scroll { padding: 16px }
-}
+/* Three columns when the zoomed width is ≥1700px (the "wide" class is set in index.html,
+   since a media query only sees the unzoomed window width). */
+:root.wide .body { grid-template-columns: minmax(0, 1fr) 384px 328px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "stage queue chat"; row-gap: 0 }
+/* Side by side there's room again for the people chips and the hint line. */
+:root.wide .queue .card-foot { display: block }
+:root.wide .chat .room-head { padding: 16px 16px 12px 20px }
+:root.wide .chat .room-head .peers { display: flex }
+:root.wide .chat-scroll { padding: 16px }
 @media (max-width: 1099px) {
   .stage-top { display: contents }
 }

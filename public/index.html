@@ -11,6 +11,24 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Funnel+Display:wght@600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
+<script>
+  // Laptops: zoom the whole app out so it looks like a big screen (the 3-column layout),
+  // e.g. 80% on a 1536px-wide laptop. Big screens stay at 100%, never below 75%,
+  // phones and tablets (<1100px) aren't zoomed. --z is read by the CSS and app.js.
+  (function () {
+    var root = document.documentElement;
+    function fit() {
+      var w = innerWidth, h = innerHeight, z = 1;
+      if (w >= 1100) z = Math.min(1, Math.max(0.75, Math.min(w / 1900, h / 980)));
+      z = Math.round(z * 100) / 100;
+      root.style.setProperty("--z", z);
+      root.style.zoom = z === 1 ? "" : z;
+      root.classList.toggle("wide", w >= 1100 && w / z >= 1700);
+    }
+    fit();
+    addEventListener("resize", fit);
+  })();
+</script>
 </head>
 <body data-tab="queue">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
