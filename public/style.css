@@ -447,14 +447,23 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; user-select: none 
 
 /* =================== Desktop layout (≥1100px) ===================
    Stage: video with the song title beside it, lyrics full width underneath.
-   1100–1699px: Up next and Room share one column with tabs.  ≥1700px: three columns. */
+   1100–1699px: Up next on top and Room chat below it, stacked in one right column (no tabs).
+   ≥1700px: three columns. */
 @media (min-width: 1100px) {
   .top { height: 68px }
-  .body { grid-template-columns: minmax(0, 1fr) 384px; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "stage tabs" "stage pane"; row-gap: 10px }
+  .body { grid-template-columns: minmax(0, 1fr) 384px; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "stage queue" "stage chat"; row-gap: 12px }
   .stage { grid-area: stage; container: stage / size; overflow: hidden }
-  .tabs { grid-area: tabs; margin: 0; grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .queue, .chat { grid-area: pane }
-  body[data-tab=chat] .queue, body:not([data-tab=chat]) .chat { display: none }
+  .app .tabs { display: none }
+  .queue { grid-area: queue } .chat { grid-area: chat }
+  body[data-tab] .queue, body[data-tab] .chat { display: flex }
+
+  /* Stacked: keep both panels compact. The header already shows who's here. */
+  .queue .card-head { padding-top: 12px; padding-bottom: 6px }
+  .queue .card-foot { display: none }
+  .chat .room-head { padding: 10px 12px 10px 20px; border-bottom: 1px solid var(--card-line) }
+  .chat .room-head .peers { display: none }
+  .chat-scroll { padding: 12px 14px }
+  .chat-form { padding: 10px 12px }
 
   .stage-top { flex: none; display: flex; align-items: flex-end; gap: 28px }
   .screen { flex: none; width: min(calc(100cqw - 328px), calc((100cqh - 236px) * 16 / 9)); max-width: none }
@@ -480,9 +489,11 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; user-select: none 
 }
 @media (min-width: 1700px) {
   .body { grid-template-columns: minmax(0, 1fr) 384px 328px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "stage queue chat"; row-gap: 0 }
-  .tabs { display: none }
-  .queue { grid-area: queue } .chat { grid-area: chat }
-  body[data-tab] .queue, body[data-tab] .chat { display: flex }
+  /* Side by side there's room again for the people chips and the hint line. */
+  .queue .card-foot { display: block }
+  .chat .room-head { padding: 16px 16px 12px 20px }
+  .chat .room-head .peers { display: flex }
+  .chat-scroll { padding: 16px }
 }
 @media (max-width: 1099px) {
   .stage-top { display: contents }
