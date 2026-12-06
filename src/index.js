@@ -28,7 +28,7 @@ const KIND = {
   chat: "chat", react: "react", add: "add", import: "import",
   play: "playback", pause: "playback", seek: "playback", skip: "playback", playNow: "playback",
   remove: "edit", clear: "edit", move: "edit", moveTo: "edit", hello: "hello",
-  lock: "host", kick: "host", clearChat: "host",
+  lock: "host", kick: "host", clearChat: "host", delMsg: "edit",
 };
 const SLOW = {
   chat: "You're sending messages too fast. Wait a few seconds.",
@@ -672,6 +672,15 @@ export class Room extends DurableObject {
         for (const w of target) this.kickSocket(w);
         this.note(`${who} removed ${name} from the room`);
         this.broadcast();
+        return;
+      }
+      case "delMsg": {
+        // The host can delete any message; everyone can delete their own.
+        const msg = this.chat.find((x) => x.id === m.id);
+        if (!msg || !(host || (msg.cid && msg.cid === att.cid))) return;
+        this.chat = this.chat.filter((x) => x !== msg);
+        await this.ctx.storage.put("chat", this.chat);
+        this.sendAll({ t: "chatDel", id: msg.id });
         return;
       }
       case "clearChat": {

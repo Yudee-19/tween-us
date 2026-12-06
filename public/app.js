@@ -90,7 +90,8 @@
     ws.onmessage = (e) => {
       let m;
       try { m = JSON.parse(e.data); } catch { return; }
-      if (m.t === "chatlog") { $("#chatLog").innerHTML = ""; lastChat = null; (m.msgs || []).forEach((x) => addChat(x, true)); return; }
+      if (m.t === "chatlog") { chatMsgs = []; redrawChat(m.msgs || []); return; }
+      if (m.t === "chatDel") { redrawChat(chatMsgs.filter((x) => x.id !== m.id)); return; }
       if (m.t === "chat") { addChat(m.m); return; }
       if (m.t === "react") { floatReaction(m.e, isMe(m) ? "you" : m.name); return; }
       if (m.t === "error") { importing = false; showResults(`<p class="msg">${esc(m.text)}</p>`); toast(m.text); return; }
@@ -138,8 +139,32 @@
   // ---- Chat ----
   const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   let lastChat = null; // to group messages from the same person
+  let chatMsgs = []; // what's in the log now (to redraw after a message is deleted)
+  function redrawChat(list) {
+    const box = $("#chatScroll"), keep = box.scrollTop, atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    $("#chatLog").innerHTML = "";
+    lastChat = null;
+    chatMsgs = [];
+    list.forEach((x) => addChat(x, true));
+    if (!atEnd) box.scrollTop = keep;
+  }
+  // Report by email to the Grievance Officer, with the room (and message) filled in.
+  const REPORT_TO = "7.yudee@gmail.com";
+  function reportHref(msg) {
+    const lines = [`Room: ${location.origin}/?r=${room}`];
+    if (msg) lines.push("", `Message from "${msg.name}" at ${new Date(msg.at).toISOString()}:`, `"${msg.text}"`);
+    lines.push("", "What's wrong:", "");
+    return `mailto:${REPORT_TO}?subject=${encodeURIComponent(`Song Queue report: room ${room}`)}&body=${encodeURIComponent(lines.join("\n"))}`;
+  }
+  $("#report").href = reportHref();
+  // Delete (host: any message, everyone: their own) and Report, next to each message.
+  const msgActs = (msg, mine) =>
+    `<span class="msg-acts">${mine ? "" : `<a class="ma" href="${esc(reportHref(msg))}" aria-label="Report this message">${icon("flag", 13)}</a>`}` +
+    `<button type="button" class="ma del${mine ? " own" : ""}" data-del="${esc(msg.id)}" aria-label="Delete this message">${icon("x", 13)}</button></span>`;
   function addChat(msg, fromLog) {
     if (!msg) return;
+    chatMsgs.push(msg);
+    if (chatMsgs.length > 150) chatMsgs.shift();
     const log = $("#chatLog"), box = $("#chatScroll");
     const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     const li = document.createElement("li");
@@ -152,11 +177,11 @@
       const grouped = lastChat && lastChat.who === who && msg.at - lastChat.at < 3 * 60 * 1000;
       lastChat = { who, at: msg.at };
       if (isMe(msg)) {
-        li.innerHTML = `<div class="mine-wrap">${grouped ? "" : `<span class="meta-line">${esc(clock(msg.at))}</span>`}<span class="bubble">${esc(msg.text)}</span></div>`;
+        li.innerHTML = `<div class="mine-wrap">${grouped ? "" : `<span class="meta-line">${esc(clock(msg.at))}</span>`}<span class="brow">${msg.id ? msgActs(msg, true) : ""}<span class="bubble">${esc(msg.text)}</span></span></div>`;
       } else {
         li.innerHTML = `<div class="other-wrap">${av(msg, grouped ? "ghost" : "")}<div class="other-col">${
           grouped ? "" : `<span class="meta-line">${esc(msg.name)} · ${esc(clock(msg.at))}</span>`
-        }<span class="bubble">${esc(msg.text)}</span></div></div>`;
+        }<span class="brow"><span class="bubble">${esc(msg.text)}</span>${msg.id ? msgActs(msg, false) : ""}</span></div></div>`;
         if (!fromLog) chime();
         if (!fromLog && !visible($(".chat"))) {
           unread++;
@@ -171,6 +196,17 @@
     $("#chatEmpty").hidden = log.children.length > 0;
     if (fromLog || nearBottom || (!msg.sys && isMe(msg))) box.scrollTop = box.scrollHeight;
   }
+  $("#chatLog").addEventListener("click", (e) => {
+    const del = e.target.closest("[data-del]");
+    if (del) { send({ t: "delMsg", id: del.dataset.del }); return; }
+    // Touch screens have no hover: tap a message to show its buttons.
+    const li = e.target.closest("li");
+    if (li && e.target.closest(".bubble")) {
+      const open = !li.classList.contains("acts");
+      for (const x of $$("#chatLog li.acts")) x.classList.remove("acts");
+      li.classList.toggle("acts", open);
+    }
+  });
   $("#chatForm").addEventListener("submit", (e) => {
     e.preventDefault();
     const inp = $("#chatIn");
@@ -593,6 +629,7 @@
     const locks = S?.locks || {};
     const host = amHost();
     $("#hostBar").hidden = !host;
+    document.body.classList.toggle("is-host", host);
     for (const b of $$("#hostBar [data-lock]")) b.setAttribute("aria-pressed", String(!!locks[b.dataset.lock]));
     const hostName = peers.find((p) => p.cid === hostCid)?.name;
     const on = Object.keys(LOCK_NAMES).filter((k) => locks[k]).map((k) => LOCK_NAMES[k]);
