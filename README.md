@@ -81,5 +81,12 @@ Paste a playlist or album link into the search box to add up to 200 songs at onc
   you're sitting together, turn it off on all but one device.
 - Some videos (mostly official music videos from some labels) don't allow playback on
   other sites. Those are skipped automatically, with a message.
+- **Host:** whoever joins a new room first is its host (their browser keeps a secret host
+  key). The host can lock playback, clearing and reordering for everyone else, remove
+  people, delete messages and clear chat, from the Room panel.
+- **Limits:** up to 20 people per room; per-person rate limits on chat, adding, imports and
+  skipping; per-visitor limits on search (6 a minute, 40 a day), link lookups and lyrics.
+- **Clean-up:** a room is deleted 30 days after its last activity. To try it locally:
+  `npx wrangler dev --var ROOM_IDLE_SECONDS:20`.
 - Anyone who has a room link can join that room. Room names are random, so they're hard
   to guess, but don't post a link publicly if you want to keep the room to yourselves.

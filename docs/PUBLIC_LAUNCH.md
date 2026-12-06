@@ -1,8 +1,40 @@
 # Making Song Queue public — plan
 
-Status: **planned, not started** (written 2026-12-06). Today the site is for personal use:
-anyone with a room link can join, rooms are random names in the URL, and one YouTube API
-key serves everyone.
+Status: **in progress** (written 2026-12-06, updated 2026-12-06). Room clean-up, abuse limits,
+host controls and moderation basics are built and committed on `main` (not deployed yet).
+Still open: YouTube quota increase, the Spotify decision, EU consent / youtube-nocookie,
+lawyer review. Anyone with a room link can join, and one YouTube API key serves everyone.
+
+## Done (2026-12-06, local; not deployed)
+
+- [x] **Room clean-up.** A Durable Object alarm deletes a room (queue, history, chat, host,
+  removed people, cached `yt:` matches) 30 days after the last join, message or queue change.
+  If someone still has the room open when it fires, it waits another 30 days. Rooms made
+  earlier get an alarm the next time they're opened (rooms nobody opens again keep their old
+  data; there's no way to list them). Test locally with
+  `npx wrangler dev --var ROOM_IDLE_SECONDS:20`.
+- [x] **Abuse limits.** Per person per room (sliding windows): chat 5 per 5 s / 30 a minute,
+  reactions 10 per 5 s, adding songs 10 per 10 s / 40 per 10 min, imports 3 per 10 min,
+  playback (play/pause/seek/skip) 8 per 10 s, queue edits 30 per 10 s. Max **20 people**
+  (40 tabs) per room, with a "This room is full" screen. Spotify matching: max 40 YouTube
+  searches per room per day. Per IP (a small `Limiter` Durable Object, timestamps only,
+  deleted after a day): `/api/search` 6 a minute and **40 a day** (cached searches are free),
+  `/api/lookup` 20 a minute, `/api/lyrics` 30 a minute.
+- [x] **Host controls.** The first person to join a room is its host, proven by a secret
+  host key in their browser (`sq-key`; the visible browser id `cid` isn't enough). In the
+  Room panel the host can lock Playback (skip, seek, pause, play now), Clear queue, and
+  Reorder (moving or removing other people's songs), remove a person (two taps; their
+  browser id is kept out of the room), and clear chat. Others see who the host is and what's
+  locked, locked controls are dimmed, and trying one explains why. The Room panel now also
+  shows on phones (Chat tab).
+- [x] **Moderation basics.** The host can delete any chat message, everyone can delete their
+  own. "Report" (Room panel, and beside other people's messages) opens an email to
+  7.yudee@gmail.com with the room link and the message filled in.
+- [x] Privacy Policy updated for the host key and removed browser ids.
+
+Known limits: a removed person can come back with a new browser id (another browser or
+Incognito); there's no room password; if the host loses their browser data the room has no
+host (locks stay as they were).
 
 The core (rooms, sync, chat, imports) already scales: every room is its own Durable Object.
 What breaks or gets risky with strangers is below, most important first.
@@ -16,12 +48,12 @@ What breaks or gets risky with strangers is below, most important first.
     Terms; days to weeks).
   - Use a custom domain so the Worker's Cache API stores repeat searches (it's a no-op on
     `workers.dev`).
-  - Per-user / per-room search rate limits; keep "paste a link" as the fallback.
+  - ~~Per-user / per-room search rate limits~~ (done: per IP and per room); keep "paste a
+    link" as the fallback.
 - **Spotify import reads Spotify's public embed page.** Fine for personal use, against
   Spotify's terms for a public product, and can break without notice. Before launch: drop it,
   or switch to the official API with each user signing in to Spotify (OAuth).
-- **Rooms are kept forever.** Add cleanup: a Durable Object alarm that deletes a room's state
-  and chat after ~30 days without activity.
+- ~~**Rooms are kept forever.**~~ Done: deleted after 30 days without activity (see above).
 - **Privacy policy + terms of use.** The site stores chat messages and a random browser id
   (`localStorage`). A privacy policy is also required by the YouTube API terms. Keep the
   LRCLIB credit for lyrics.
@@ -33,19 +65,17 @@ What breaks or gets risky with strangers is below, most important first.
     6 Dec 2026), with DPDP Act 2023 rights, under-18 parental permission and an IT Rules 2021
     Grievance Officer (24 h acknowledgement, 15-day resolution). **On the site** (not yet
     deployed) at `/privacy`, `/terms`, `/guidelines`, `/copyright`, linked from the homepage
-    footer. Still to do: build the 30-day room cleanup they promise, consider youtube-nocookie
-    + a consent prompt for EU/UK, lawyer review.
+    footer. Still to do: consider youtube-nocookie + a consent prompt for EU/UK, lawyer
+    review. (The 30-day room cleanup they promise is built.)
 - **Homepage** at `/` (desktop + phone layouts, from the canvas "Homepage · final"); `/new`
   makes a room; room links `/?r=name` still open the room directly.
 
 ## 2. So strangers can't ruin rooms
 
 - **Home page:** "Create a room" / "Join with a code" instead of a random name in the URL.
-- **Host controls:** the creator (identified by a host token kept in their browser) can lock
-  skip / clear / reorder, remove people, and optionally set a room password.
-- **Abuse limits:** caps per person per minute on chat messages, songs added and imports, plus
-  a max room size. (Some light limits exist: chat 400 ms, reactions 200 ms, queue 500 songs.)
-- **Moderation:** report a message, host can clear chat.
+- **Host controls:** done (lock skip / clear / reorder, remove people). Not built: room password.
+- **Abuse limits:** done (see above).
+- **Moderation:** done (report by email, host deletes messages or clears chat).
 
 ## 3. Cost (Cloudflare)
 
@@ -60,7 +90,8 @@ Own name and domain, usage dashboard (active rooms, searches used), error alerts
 
 ## Suggested order
 
-1. Home page with create/join, host controls, abuse limits, room cleanup.
+1. ~~Home page with create/join, host controls, abuse limits, room cleanup.~~ Done
+   (create; "join with a code" not built).
 2. Search quota protection + custom domain; apply for the YouTube quota increase.
 3. Decide on Spotify; write privacy policy and terms.
 
