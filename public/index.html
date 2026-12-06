@@ -52,6 +52,8 @@
   <symbol id="i-bell" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9Z"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></g></symbol>
   <symbol id="i-bell-off" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3.9A6 6 0 0 1 18 9c0 2.6.5 4.4 1.1 5.6M17 16.5H3.5S6 15 6 9c0-.7.1-1.4.3-2"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/><path d="m3 3 18 18"/></g></symbol>
   <symbol id="i-smile" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4 4 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/></g></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></g></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></g></symbol>
   <symbol id="i-video" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/></g></symbol>
 </svg>
 
@@ -170,12 +172,22 @@
     </section>
 
     <section class="chat card pane" data-pane="chat" aria-label="Room chat">
-      <div class="room-head d-only">
+      <div class="room-head">
         <div class="card-head flush">
           <h2>Room</h2>
-          <button id="rename" class="ibtn text" type="button"><svg width="14" height="14"><use href="#i-pen"/></svg>Change name</button>
+          <div class="head-acts">
+            <button id="rename" class="ibtn text" type="button"><svg width="14" height="14"><use href="#i-pen"/></svg>Change name</button>
+          </div>
         </div>
         <ul id="peers" class="peers" aria-label="People in this room"></ul>
+        <div id="hostBar" class="host-bar" role="group" aria-label="Host controls" hidden>
+          <span class="host-label">Only you can</span>
+          <button type="button" class="lock" data-lock="playback" aria-pressed="false" title="Lock skip, seek and pause for everyone else"><svg width="12" height="12"><use href="#i-lock"/></svg>Playback</button>
+          <button type="button" class="lock" data-lock="clear" aria-pressed="false" title="Lock clearing the queue for everyone else"><svg width="12" height="12"><use href="#i-lock"/></svg>Clear queue</button>
+          <button type="button" class="lock" data-lock="reorder" aria-pressed="false" title="Lock moving and removing other people's songs"><svg width="12" height="12"><use href="#i-lock"/></svg>Reorder</button>
+          <button type="button" id="clearChat" class="ibtn text host-clear">Clear chat</button>
+        </div>
+        <p id="hostNote" class="host-note" hidden></p>
       </div>
       <div class="chat-scroll scrolly" id="chatScroll">
         <p id="chatEmpty" class="chat-empty">No messages yet. Say hi.</p>

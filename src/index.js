@@ -28,6 +28,7 @@ const KIND = {
   chat: "chat", react: "react", add: "add", import: "import",
   play: "playback", pause: "playback", seek: "playback", skip: "playback", playNow: "playback",
   remove: "edit", clear: "edit", move: "edit", moveTo: "edit", hello: "hello",
+  lock: "host", kick: "host", clearChat: "host",
 };
 const SLOW = {
   chat: "You're sending messages too fast. Wait a few seconds.",
@@ -36,6 +37,13 @@ const SLOW = {
   playback: "Too many skips and seeks. Wait a few seconds.",
   edit: "Too many queue changes at once. Wait a few seconds.",
   hello: "Too many name changes. Wait a minute.",
+  host: "Slow down a little.",
+};
+// What each host lock covers, and what others are told when they try it.
+const LOCKS = {
+  playback: "The host has locked playback, so only they can skip, seek or pause.",
+  clear: "The host has locked clearing the queue.",
+  reorder: "The host has locked the queue order, so only they can move or remove other people's songs.",
 };
 
 // Per visitor (IP address) limits on the HTTP routes. Only requests that reach YouTube or
@@ -365,6 +373,8 @@ export class Room extends DurableObject {
     super(ctx, env);
     this.state = { queue: [], current: null, playing: false, startedAt: 0, pausedPos: 0, history: [] };
     this.chat = [];
+    this.host = null; // { cid, key }: whoever opened the room; key is a secret only their browser has
+    this.bans = []; // browser ids the host removed
     this.resolving = new Set();
     this.importing = false;
     this.leaving = new Map(); // cid -> timer for a "left" note that waits in case it was just a refresh
@@ -375,6 +385,8 @@ export class Room extends DurableObject {
       const saved = await ctx.storage.get("state");
       if (saved) this.state = saved;
       this.chat = (await ctx.storage.get("chat")) || [];
+      this.host = (await ctx.storage.get("host")) || null;
+      this.bans = (await ctx.storage.get("bans")) || [];
       // Rooms made before clean-up existed have no alarm yet: give them one.
       if ((saved || this.chat.length) && !(await ctx.storage.getAlarm())) await this.touch(true);
     });
@@ -405,6 +417,8 @@ export class Room extends DurableObject {
     await this.ctx.storage.deleteAll();
     this.state = { queue: [], current: null, playing: false, startedAt: 0, pausedPos: 0, history: [] };
     this.chat = [];
+    this.host = null;
+    this.bans = [];
     this.touched = 0;
   }
 
@@ -418,7 +432,7 @@ export class Room extends DurableObject {
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ name: "Guest" });
     // Send the room right away, so the join screen can show what's playing.
-    server.send(JSON.stringify({ t: "state", s: this.state, peers: this.peerList(), now: Date.now() }));
+    server.send(JSON.stringify({ t: "state", s: this.state, peers: this.peerList(), host: this.host?.cid || null, now: Date.now() }));
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -451,7 +465,7 @@ export class Room extends DurableObject {
     const now = Date.now();
     if (now - (this.slowTold.get(ws) || 0) < 3000) return;
     this.slowTold.set(ws, now);
-    this.tell(ws, SLOW[kind]);
+    this.notice(ws, SLOW[kind]);
   }
 
   sendAll(obj, except) {
@@ -487,17 +501,36 @@ export class Room extends DurableObject {
     const who = att.name || "Guest";
     const kind = KIND[m.t];
     if (kind && !this.allow(att.cid || ws, kind)) return this.slow(ws, kind);
+    if (m.t !== "hello" && !att.joined) return;
+    const host = !!att.host;
+    const locks = s.locks || {};
+    // Host locks: others are told, nothing changes.
+    const locked = (what) => {
+      if (host || !locks[what]) return false;
+      this.notice(ws, LOCKS[what]);
+      return true;
+    };
 
     switch (m.t) {
       case "hello": {
         const name = String(m.name || "").trim().slice(0, 24) || "Guest";
         // A random id the browser keeps, so a refresh is the same person, not a new one.
         const cid = /^[\w-]{8,40}$/.test(m.cid || "") ? m.cid : crypto.randomUUID();
+        if (this.bans.includes(cid)) return this.kickSocket(ws);
         if (!att.joined) {
           const here = new Set(this.peerList().map((p) => p.cid));
           if (!here.has(cid) && here.size >= MAX_PEOPLE) return this.full(ws);
         }
-        ws.serializeAttachment({ ...att, name, cid, joined: true });
+        // The first person to join a room becomes its host. Their browser proves it with a
+        // secret key (never sent to anyone else), since browser ids are visible to the room.
+        const key = /^[\w-]{16,64}$/.test(m.key || "") ? m.key : "";
+        let isHost = !!key && this.host?.cid === cid && this.host?.key === key;
+        if (!this.host && key) {
+          this.host = { cid, key };
+          await this.ctx.storage.put("host", this.host);
+          isHost = true;
+        }
+        ws.serializeAttachment({ ...att, name, cid, joined: true, host: isHost });
         await this.touch();
         if (!att.joined) {
           ws.send(JSON.stringify({ t: "chatlog", msgs: this.chat }));
@@ -543,19 +576,25 @@ export class Room extends DurableObject {
           title: String(it.title || "Untitled").slice(0, 200),
           channel: String(it.channel || "").slice(0, 100),
           by: who,
+          bycid: att.cid,
         });
         if (!s.current) this.advance(now);
         break;
       }
-      case "remove":
-        s.queue = s.queue.filter((q) => q.key !== m.key);
+      case "remove": {
+        const it = s.queue.find((q) => q.key === m.key);
+        if (!it) return;
+        if (it.bycid !== att.cid && locked("reorder")) return;
+        s.queue = s.queue.filter((q) => q !== it);
         break;
+      }
       case "clear":
-        if (!s.queue.length) return;
+        if (!s.queue.length || locked("clear")) return;
         s.queue = [];
         this.note(`${who} cleared the queue`);
         break;
       case "move": {
+        if (locked("reorder")) return;
         const i = s.queue.findIndex((q) => q.key === m.key);
         const j = i + (m.dir < 0 ? -1 : 1);
         if (i < 0 || j < 0 || j >= s.queue.length) return;
@@ -564,6 +603,7 @@ export class Room extends DurableObject {
       }
       case "moveTo": {
         // Drag and drop: put a song at a new position in the queue.
+        if (locked("reorder")) return;
         const i = s.queue.findIndex((q) => q.key === m.key);
         if (i < 0) return;
         const j = Math.max(0, Math.min(s.queue.length - 1, Math.floor(Number(m.to) || 0)));
@@ -573,6 +613,7 @@ export class Room extends DurableObject {
         break;
       }
       case "playNow": {
+        if (locked("playback")) return;
         const i = s.queue.findIndex((q) => q.key === m.key);
         if (i < 0) return;
         const [it] = s.queue.splice(i, 1);
@@ -581,28 +622,66 @@ export class Room extends DurableObject {
         break;
       }
       case "play":
-        if (!s.current?.id || s.playing) return;
+        if (!s.current?.id || s.playing || locked("playback")) return;
         s.startedAt = now - s.pausedPos * 1000;
         s.playing = true;
         break;
       case "pause":
-        if (!s.playing) return;
+        if (!s.playing || locked("playback")) return;
         s.pausedPos = (now - s.startedAt) / 1000;
         s.playing = false;
         break;
       case "seek": {
-        if (!s.current?.id) return;
+        if (!s.current?.id || locked("playback")) return;
         const pos = Math.max(0, Number(m.pos) || 0);
         if (s.playing) s.startedAt = now - pos * 1000;
         else s.pausedPos = pos;
         break;
       }
       case "skip":
-      case "ended":
-        // Keyed so two browsers reporting the same end only advance once.
-        if (!s.current || m.key !== s.current.key) return;
+        if (!s.current || m.key !== s.current.key || locked("playback")) return;
         this.advance(now);
         break;
+      case "ended": {
+        // Keyed so two browsers reporting the same end only advance once.
+        if (!s.current || m.key !== s.current.key) return;
+        // Playback locked: someone else's "ended" counts only once the song has played a while,
+        // or for a video that can't play while the host isn't here to report it themselves.
+        if (!host && locks.playback) {
+          const played = (s.playing ? now - s.startedAt : s.pausedPos * 1000) / 1000;
+          const hostHere = this.ctx.getWebSockets().some((w) => w.deserializeAttachment()?.host);
+          if (played < 20 && !(m.err && !hostHere)) return;
+        }
+        this.advance(now);
+        break;
+      }
+      // ---- Host only ----
+      case "lock": {
+        if (!host || !(m.what in LOCKS)) return;
+        s.locks = { ...locks, [m.what]: !!m.on };
+        this.note(`${who} ${m.on ? "locked" : "unlocked"} ${m.what === "playback" ? "playback" : m.what === "clear" ? "clearing the queue" : "the queue order"}`);
+        break;
+      }
+      case "kick": {
+        if (!host || typeof m.cid !== "string" || m.cid === att.cid) return;
+        const target = this.ctx.getWebSockets().filter((w) => w.deserializeAttachment()?.cid === m.cid);
+        const name = target[0]?.deserializeAttachment()?.name;
+        if (!name) return;
+        this.bans = [...this.bans.filter((b) => b !== m.cid), m.cid].slice(-200);
+        await this.ctx.storage.put("bans", this.bans);
+        for (const w of target) this.kickSocket(w);
+        this.note(`${who} removed ${name} from the room`);
+        this.broadcast();
+        return;
+      }
+      case "clearChat": {
+        if (!host) return;
+        this.chat = [];
+        await this.ctx.storage.put("chat", this.chat);
+        this.sendAll({ t: "chatlog", msgs: [] });
+        this.note(`${who} cleared the chat`);
+        return;
+      }
       default:
         return;
     }
@@ -610,6 +689,21 @@ export class Room extends DurableObject {
     await this.save();
     this.broadcast();
     await this.resolveUpcoming();
+  }
+
+  // A short message for one person (shown as a toast), e.g. "that's locked".
+  notice(ws, text) {
+    try {
+      ws.send(JSON.stringify({ t: "notice", text }));
+    } catch {}
+  }
+
+  kickSocket(ws) {
+    try {
+      ws.serializeAttachment({ ...(ws.deserializeAttachment() || {}), joined: false, kicked: true });
+      ws.send(JSON.stringify({ t: "kicked" }));
+      ws.close(4003, "removed");
+    } catch {}
   }
 
   tell(ws, text) {
@@ -634,6 +728,7 @@ export class Room extends DurableObject {
           title: it.title,
           channel: it.channel,
           by: who,
+          bycid: ws.deserializeAttachment()?.cid,
           src: source,
         });
       }
@@ -746,7 +841,7 @@ export class Room extends DurableObject {
     } catch {}
     const att = ws.deserializeAttachment() || {};
     this.broadcast(ws);
-    if (!att.joined || !att.cid) return;
+    if (!att.joined || !att.cid || this.bans.includes(att.cid)) return;
     const stillHere = () => this.ctx.getWebSockets().some((w) => w !== ws && w.deserializeAttachment()?.cid === att.cid);
     if (stillHere()) return; // another tab of the same browser is open
     // Wait a bit: a page refresh reconnects within a few seconds and shouldn't count as leaving.
@@ -779,7 +874,7 @@ export class Room extends DurableObject {
   broadcast(leaving) {
     const sockets = this.ctx.getWebSockets().filter((w) => w !== leaving);
     const peers = this.peerList(leaving);
-    const msg = JSON.stringify({ t: "state", s: this.state, peers, now: Date.now() });
+    const msg = JSON.stringify({ t: "state", s: this.state, peers, host: this.host?.cid || null, now: Date.now() });
     for (const w of sockets) {
       try {
         w.send(msg);

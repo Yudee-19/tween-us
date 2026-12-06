@@ -37,6 +37,15 @@
     store.set("sq-cid", cid);
   }
   const isMe = (o) => (o?.cid ? o.cid === cid : o?.name === myName);
+  // A secret that stays in this browser: it proves you're the host of rooms you opened.
+  // (Your browser id is visible to the room, so it can't prove anything on its own.)
+  let hostKey = store.get("sq-key");
+  if (!/^[\w-]{16,64}$/.test(hostKey || "")) {
+    const b = crypto.getRandomValues(new Uint8Array(24));
+    hostKey = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+    store.set("sq-key", hostKey);
+  }
+  const hello = () => send({ t: "hello", name: myName, cid, key: hostKey });
 
   // Avatar colours: you are always pink; everyone else gets a steady colour from their id.
   const TONES = ["#8CCFC9", "#A99BD6", "#C9A27A", "#C9C38A", "#9DB7E0", "#D99A8C"];
@@ -48,7 +57,7 @@
   const tile = (key) => TILE[hash(key) % TILE.length];
 
   // ---- State ----
-  let S = null, peers = [], offset = 0, ws = null, retry = 0;
+  let S = null, peers = [], hostCid = null, offset = 0, ws = null, retry = 0;
   let listening = store.get("sq-listen") !== "0";
   let vol = Number(store.get("sq-vol") ?? 80);
   let player = null, playerReady = false, loadedKey = null;
@@ -77,7 +86,7 @@
   function connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/api/room/${room}/ws`);
-    ws.onopen = () => { retry = 0; setConn(true); if (joined) send({ t: "hello", name: myName, cid }); };
+    ws.onopen = () => { retry = 0; setConn(true); if (joined) hello(); };
     ws.onmessage = (e) => {
       let m;
       try { m = JSON.parse(e.data); } catch { return; }
@@ -85,12 +94,15 @@
       if (m.t === "chat") { addChat(m.m); return; }
       if (m.t === "react") { floatReaction(m.e, isMe(m) ? "you" : m.name); return; }
       if (m.t === "error") { importing = false; showResults(`<p class="msg">${esc(m.text)}</p>`); toast(m.text); return; }
+      if (m.t === "notice") { toast(m.text); return; }
+      if (m.t === "kicked") { blocked("You were removed from this room", "The host removed you from this room. You can open a room of your own."); return; }
       if (m.t === "full") { blocked("This room is full", `Up to ${m.max || 20} people can be in a room at once. Try again later, or open a room of your own.`); return; }
       if (m.t === "imported") { importing = false; showResults(""); toast(`Added ${m.count} songs from “${m.name}”`); return; }
       if (m.t !== "state") return;
       offset = m.now - Date.now();
       S = m.s;
       peers = (m.peers || []).map((p) => (typeof p === "string" ? { name: p } : p));
+      hostCid = m.host || null;
       render();
       sync();
     };
@@ -371,7 +383,7 @@
           onError: () => {
             if (!S?.current) return;
             toast(`Skipped "${S.current.title}": it can't be played here`);
-            send({ t: "ended", key: S.current.key });
+            send({ t: "ended", key: S.current.key, err: true });
           },
         },
       });
@@ -438,6 +450,7 @@
   $("#seek").addEventListener("input", () => { seeking = true; paintWave(Number($("#seek").value) / Number($("#seek").max || 1)); $("#tNow").textContent = fmt(Number($("#seek").value)); });
   $("#seek").addEventListener("change", () => {
     seeking = false;
+    if (isLocked("playback")) return;
     if (S?.current?.id) send({ t: "seek", pos: Number($("#seek").value) });
   });
   function paintWave(frac) {
@@ -548,9 +561,17 @@
     $("#listening").textContent = listeningTxt;
     $("#mListening").textContent = ` · ${listeningTxt}`;
     $("#peopleBtn").setAttribute("aria-label", `${ps.map((p) => p.name).join(", ") || "Nobody"} in this room. Change your name`);
+    const host = amHost();
     $("#peers").innerHTML = ps
-      .map((p) => `<li class="${isMe(p) ? "me" : ""}">${av(p)}${esc(p.name)}${isMe(p) ? ` <span class="you">you</span>` : ""}</li>`)
+      .map((p) => {
+        const isHost = p.cid && p.cid === hostCid;
+        const kick = host && !isMe(p) && p.cid
+          ? `<button type="button" class="kick${kickArmed === p.cid ? " armed" : ""}" data-cid="${esc(p.cid)}" aria-label="Remove ${esc(p.name)} from the room">${kickArmed === p.cid ? "Remove?" : icon("x", 12)}</button>`
+          : "";
+        return `<li class="${isMe(p) ? "me" : ""}${kick ? " has-kick" : ""}">${av(p)}${esc(p.name)}${isMe(p) ? ` <span class="you">you</span>` : ""}${isHost ? ` <span class="hosttag">host</span>` : ""}${kick}</li>`;
+      })
       .join("");
+    renderHost();
 
     // Join screen
     if (!$("#gate").hidden) {
@@ -564,6 +585,51 @@
     }
     progress();
   }
+
+  // ---- Host bar in the Room panel ----
+  const LOCK_NAMES = { playback: "playback", clear: "clearing", reorder: "queue order" };
+  let kickArmed = null, kickT = 0, chatClearArmed = 0;
+  function renderHost() {
+    const locks = S?.locks || {};
+    const host = amHost();
+    $("#hostBar").hidden = !host;
+    for (const b of $$("#hostBar [data-lock]")) b.setAttribute("aria-pressed", String(!!locks[b.dataset.lock]));
+    const hostName = peers.find((p) => p.cid === hostCid)?.name;
+    const on = Object.keys(LOCK_NAMES).filter((k) => locks[k]).map((k) => LOCK_NAMES[k]);
+    const note = $("#hostNote");
+    note.hidden = host || (!on.length && !hostName);
+    note.innerHTML = on.length
+      ? `${icon("lock", 13)}<span>${hostName ? `${esc(hostName)} (host)` : "The host"} has locked ${esc(on.join(", "))}</span>`
+      : hostName ? `<span>${esc(hostName)} is the host</span>` : "";
+    // Show what's locked right on the controls, too.
+    const pl = isLocked("playback");
+    for (const id of ["#playBtn", "#skipBtn"]) $(id).classList.toggle("locked", pl);
+    $("#wave").classList.toggle("locked", pl);
+    $("#clearBtn").classList.toggle("locked", isLocked("clear"));
+    $("#queue").classList.toggle("locked", isLocked("reorder"));
+  }
+  $("#hostBar").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || !amHost()) return;
+    if (b.dataset.lock) { send({ t: "lock", what: b.dataset.lock, on: b.getAttribute("aria-pressed") !== "true" }); return; }
+    if (b.id === "clearChat") {
+      // Two taps, like clearing the queue.
+      if (Date.now() - chatClearArmed < 3000) { send({ t: "clearChat" }); chatClearArmed = 0; b.textContent = "Clear chat"; return; }
+      chatClearArmed = Date.now();
+      b.textContent = "Tap again to clear";
+      setTimeout(() => { b.textContent = "Clear chat"; }, 3000);
+    }
+  });
+  $("#peers").addEventListener("click", (e) => {
+    const b = e.target.closest("button.kick");
+    if (!b || !amHost()) return;
+    const who = b.dataset.cid;
+    if (kickArmed === who && Date.now() - kickT < 3000) { send({ t: "kick", cid: who }); kickArmed = null; return; }
+    kickArmed = who;
+    kickT = Date.now();
+    render();
+    setTimeout(() => { if (kickArmed === who && Date.now() - kickT >= 2900) { kickArmed = null; render(); } }, 3000);
+  });
 
   // ---- Search / add ----
   function parseId(s) {
@@ -677,8 +743,27 @@
     if (!e.target.closest("#reacts, #reactToggle")) toggleReacts(false);
   });
 
+  // ---- Host locks ----
+  const amHost = () => !!hostCid && hostCid === cid;
+  const LOCK_MSG = {
+    playback: "The host has locked playback, so only they can skip, seek or pause.",
+    clear: "The host has locked clearing the queue.",
+    reorder: "The host has locked the queue order, so only they can move or remove other people's songs.",
+  };
+  const isLocked = (what) => !amHost() && !!S?.locks?.[what];
+  // True if allowed; otherwise says why.
+  function allowed(what) {
+    if (!isLocked(what)) return true;
+    toast(LOCK_MSG[what]);
+    return false;
+  }
+
   // ---- Queue actions ----
   function act(a, key) {
+    const it = S?.queue.find((q) => q.key === key);
+    if ((a === "up" || a === "down" || a === "top") && !allowed("reorder")) return;
+    if (a === "del" && it && it.bycid !== cid && !allowed("reorder")) return;
+    if (a === "now" && !allowed("playback")) return;
     if (a === "up" || a === "down") send({ t: "move", key, dir: a === "up" ? -1 : 1 });
     else if (a === "top") moveLocal(key, 0);
     else if (a === "now") send({ t: "playNow", key });
@@ -728,6 +813,7 @@
   let clearArmed = 0;
   $("#clearBtn").addEventListener("click", (e) => {
     const b = e.currentTarget;
+    if (!allowed("clear")) return;
     if (Date.now() - clearArmed < 3000) { send({ t: "clear" }); clearArmed = 0; b.textContent = "Clear"; return; }
     clearArmed = Date.now();
     b.textContent = "Tap again to clear";
@@ -749,6 +835,7 @@
   $("#queue").addEventListener("pointerdown", (e) => {
     const grip = e.target.closest(".qgrip");
     if (!grip || e.button > 0 || showHistory) return;
+    if (!allowed("reorder")) { e.preventDefault(); return; }
     const li = grip.closest("li");
     const list = $("#queue");
     const rows = [...list.children];
@@ -814,8 +901,9 @@
   }
 
   // ---- Controls ----
-  $("#playBtn").addEventListener("click", () => send({ t: S?.playing ? "pause" : "play" }));
-  $("#skipBtn").addEventListener("click", () => S?.current && send({ t: "skip", key: S.current.key }));
+  $("#playBtn").addEventListener("click", () => allowed("playback") && send({ t: S?.playing ? "pause" : "play" }));
+  $("#skipBtn").addEventListener("click", () => S?.current && allowed("playback") && send({ t: "skip", key: S.current.key }));
+  $("#wave").addEventListener("pointerdown", (e) => { if (!allowed("playback")) e.preventDefault(); }, true);
   $("#soundBtn").addEventListener("click", () => {
     listening = !listening;
     store.set("sq-listen", listening ? "1" : "0");
@@ -840,9 +928,9 @@
   function join() {
     $("#gate").hidden = true;
     $("#gate").classList.remove("rename");
-    if (joined) { send({ t: "hello", name: myName, cid }); render(); return; }
+    if (joined) { hello(); render(); return; }
     joined = true;
-    send({ t: "hello", name: myName, cid });
+    hello();
     loadYT();
     render();
   }
