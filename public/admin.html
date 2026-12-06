@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#111013">
+<title>Admin · Song Queue</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2318161B'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23E295B0'/%3E%3Ccircle cx='16' cy='16' r='1.5' fill='%23111013'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Funnel+Display:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+<div class="glow" aria-hidden="true"></div>
+
+<header class="top">
+  <a class="brand" href="/"><span class="disc" aria-hidden="true"></span><span class="logo">Song Queue</span></a>
+  <span class="tag">Admin</span>
+  <div class="top-right" id="topRight" hidden>
+    <span class="updated" id="updated" aria-live="polite"></span>
+    <button type="button" class="btn ghost" id="refresh">Refresh</button>
+    <button type="button" class="btn ghost" id="logout">Sign out</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- Signed out -->
+  <form id="login" class="card login" hidden>
+    <h1>Admin sign-in</h1>
+    <p class="sub">For the site owner. You stay signed in on this browser for 30 days.</p>
+    <label for="pw">Password</label>
+    <input id="pw" type="password" autocomplete="current-password" required>
+    <button class="btn primary" type="submit">Sign in</button>
+    <p class="msg" id="loginMsg" role="alert"></p>
+  </form>
+
+  <!-- Signed in -->
+  <div id="dash" hidden>
+    <section class="tiles" aria-label="Right now">
+      <div class="tile"><span class="tl">Live rooms</span><b id="tRooms">0</b><span class="ts" id="tRoomsSub"></span></div>
+      <div class="tile"><span class="tl">People listening</span><b id="tPeople">0</b><span class="ts">across all rooms</span></div>
+      <div class="tile quota">
+        <span class="tl">YouTube quota today</span>
+        <b id="tQuota">0</b>
+        <div class="meter" role="meter" id="quotaMeter" aria-label="YouTube quota used today" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="0"><span id="quotaFill"></span></div>
+        <span class="ts" id="tQuotaSub"></span>
+      </div>
+      <div class="tile"><span class="tl">Rooms opened today</span><b id="tOpened">0</b><span class="ts" id="tOpenedSub"></span></div>
+    </section>
+
+    <section class="card" aria-labelledby="roomsH">
+      <div class="card-head">
+        <h2 id="roomsH">Rooms</h2>
+        <form id="byName" class="by-name">
+          <label for="roomIn" class="sr">Room name or link</label>
+          <input id="roomIn" placeholder="Room name or link, e.g. from a report" autocomplete="off">
+          <button type="submit" class="btn" data-act="close">Close</button>
+          <button type="submit" class="btn danger-ghost" data-act="delete">Delete</button>
+        </form>
+      </div>
+      <div class="table-wrap">
+        <table class="rooms">
+          <thead><tr><th>Room</th><th class="num">People</th><th>Now playing</th><th class="num">Queue</th><th>Host</th><th>Last active</th><th><span class="sr">Actions</span></th></tr></thead>
+          <tbody id="roomRows"></tbody>
+        </table>
+        <p class="empty" id="roomsEmpty" hidden>No rooms yet. Rooms show up here once someone joins one.</p>
+      </div>
+      <p class="foot">Close sends everyone away and stops new joins until you reopen it. Delete removes the queue, chat and everything else now. Rooms delete themselves after 30 days without activity.</p>
+    </section>
+
+    <section class="card" aria-labelledby="daysH">
+      <div class="card-head">
+        <h2 id="daysH">Last 7 days</h2>
+        <span class="hint">Days follow YouTube's quota day (midnight Pacific = 1:30 pm IST)</span>
+      </div>
+      <div class="multiples" id="charts"></div>
+      <details class="as-table">
+        <summary>Show as a table</summary>
+        <div class="table-wrap"><table class="days" id="dayTable"></table></div>
+      </details>
+    </section>
+
+    <section class="card" aria-labelledby="evH">
+      <div class="card-head">
+        <h2 id="evH">Moderation and limits</h2>
+        <div class="filters" role="group" aria-label="Show">
+          <button type="button" class="chip" data-f="all" aria-pressed="true">All</button>
+          <button type="button" class="chip" data-f="mod" aria-pressed="false">Moderation</button>
+          <button type="button" class="chip" data-f="limit" aria-pressed="false">Limits</button>
+          <button type="button" class="chip" data-f="admin" aria-pressed="false">Admin</button>
+        </div>
+      </div>
+      <ol class="events" id="events"></ol>
+      <p class="empty" id="eventsEmpty" hidden>Nothing yet.</p>
+    </section>
+  </div>
+</main>
+
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<div id="toast" class="toast" role="status"></div>
+<script src="/admin.js"></script>
+</body>
+</html>

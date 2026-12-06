@@ -37,6 +37,14 @@ lawyer review. Anyone with a room link can join, and one YouTube API key serves 
   No IPs or chat text. See them in the Cloudflare dashboard (Workers & Pages → song-queue →
   Observability / Logs, search `sq_event`) or live with `npx wrangler tail song-queue`.
 
+- [x] **Admin dashboard** at `/admin` (built 2026-12-06, not deployed yet). Sign in with the
+  `ADMIN_PASSWORD` secret (cookie for 30 days; 5 tries a minute). Shows live rooms (people,
+  what's playing, host here or away), YouTube quota used today (counted from our own API
+  calls, per Pacific day), rooms opened / joins / songs / messages / searches / limits hit for
+  the last 7 days, and the moderation and limits feed. Close (send everyone away, refuse
+  joins until reopened) or delete any room, from its row or by pasting a room link. Data
+  lives in a `Stats` Durable Object: room names and numbers only.
+
 Known limits: a removed person can come back with a new browser id (another browser or
 Incognito); there's no room password; if the host loses their browser data the room has no
 host (locks stay as they were).

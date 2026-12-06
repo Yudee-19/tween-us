@@ -1,0 +1,163 @@
+/* Song Queue admin — same "A-2" look as the app: dark #111013, pink #E295B0, Figtree / Funnel Display. */
+:root {
+  color-scheme: dark;
+  --bg: #111013;
+  --card: rgba(26, 24, 29, .86);
+  --card-line: #252329;
+  --line: #2C2A31;
+  --raise: #201E24;
+  --field: #18171B;
+  --text: #F4F1FA;
+  --text-2: #DAD6DD;
+  --mute: #ABA6B0;
+  --dim: #8E8994;
+  --track: #38353E;
+  --pink: #E295B0;
+  --pink-2: #EDB0C5;
+  --pink-ink: #2A0F1A;
+  --cyan: #8CCFC9;
+  --warn: #E8C07A;
+  --display: "Funnel Display", Figtree, system-ui, sans-serif;
+  --ease: cubic-bezier(.23, 1, .32, 1);
+}
+* { box-sizing: border-box; min-width: 0 }
+html, body { margin: 0 }
+body { min-height: 100vh; background: var(--bg); color: var(--text); font: 15px/1.5 Figtree, system-ui, sans-serif }
+button, input { font: inherit; color: inherit }
+button { cursor: pointer }
+h1, h2 { margin: 0; font-family: var(--display); font-weight: 800 }
+:focus-visible { outline: 2px solid var(--pink); outline-offset: 2px }
+[hidden] { display: none !important }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
+.glow { position: fixed; top: -280px; left: -180px; width: 900px; height: 700px; border-radius: 50%; background: radial-gradient(closest-side, var(--pink), transparent); opacity: .1; filter: blur(60px); pointer-events: none; z-index: 0 }
+
+.top { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; height: 68px; padding: 0 24px; border-bottom: 1px solid var(--card-line) }
+.brand { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none }
+.disc { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle, #111013 0 8%, var(--pink) 9% 30%, #18161B 31% 62%, #2A2730 63% 64%, #18161B 65%); box-shadow: 0 0 0 1px rgba(255,255,255,.08) }
+.logo { font-family: var(--display); font-weight: 800; font-size: 18px; white-space: nowrap }
+.tag { height: 24px; padding: 0 10px; display: inline-grid; place-items: center; border-radius: 999px; background: rgba(226, 149, 176, .14); color: var(--pink-2); font-size: 12px; font-weight: 700 }
+.top-right { margin-left: auto; display: flex; align-items: center; gap: 8px }
+.updated { color: var(--dim); font-size: 13px; margin-right: 4px; font-variant-numeric: tabular-nums }
+
+.wrap { position: relative; z-index: 1; max-width: 1240px; margin: 0 auto; padding: 24px 24px 64px; display: flex; flex-direction: column; gap: 16px }
+#dash { display: flex; flex-direction: column; gap: 16px }
+
+.btn { height: 36px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); color: var(--text-2); font-size: 13px; font-weight: 600; white-space: nowrap;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease, transform .12s var(--ease) }
+.btn:active { transform: scale(.97) }
+.btn.primary { height: 48px; border: 0; border-radius: 14px; background: var(--pink); color: var(--pink-ink); font-size: 15px; font-weight: 700 }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--mute) }
+.btn.danger-ghost { color: var(--pink-2) }
+.btn.armed { border-color: rgba(226, 149, 176, .5); background: rgba(226, 149, 176, .16); color: var(--pink-2) }
+.btn:disabled { opacity: .5; cursor: default }
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover { border-color: var(--track); color: var(--text) }
+  .btn.primary:hover { background: var(--pink-2); color: var(--pink-ink) }
+  .btn.ghost:hover { background: var(--line); border-color: transparent }
+}
+
+.card { border-radius: 22px; background: var(--card); border: 1px solid var(--card-line); padding: 18px 20px 20px }
+.card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px }
+.card-head h2 { font-size: 18px }
+.hint, .foot { color: var(--dim); font-size: 13px }
+.foot { margin: 14px 0 0 }
+.empty { margin: 8px 0 0; padding: 18px; border: 1px dashed var(--line); border-radius: 14px; color: var(--dim); font-size: 14px }
+
+/* Sign-in */
+.login { width: min(420px, 100%); margin: 8vh auto 0; display: flex; flex-direction: column; gap: 10px; padding: 28px; border-radius: 26px; background: #18161B; box-shadow: 0 40px 100px -30px rgba(0,0,0,.9) }
+.login h1 { font-size: 26px }
+.login .sub { margin: 0 0 8px; color: var(--mute); font-size: 14px }
+.login label { font-size: 13px; font-weight: 600; color: var(--text-2) }
+.login input { height: 50px; padding: 0 16px; border-radius: 14px; border: 1px solid var(--track); background: var(--field); font-size: 16px; outline: none }
+.login input:focus { border-color: rgba(226, 149, 176, .6) }
+.login .btn.primary { margin-top: 6px }
+.msg { min-height: 20px; margin: 0; color: var(--pink-2); font-size: 14px }
+
+/* Stat tiles */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px }
+.tile { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border-radius: 20px; background: var(--card); border: 1px solid var(--card-line) }
+.tl { color: var(--mute); font-size: 13px; font-weight: 600 }
+.tile b { font-family: var(--display); font-size: 34px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums }
+.ts { color: var(--dim); font-size: 12px }
+.meter { height: 6px; margin: 4px 0 2px; border-radius: 999px; background: var(--track); overflow: hidden }
+.meter span { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--pink); transition: width .4s var(--ease) }
+.tile.warn .meter span { background: var(--warn) }
+
+/* Rooms */
+.by-name { display: flex; gap: 8px; flex: 1 1 380px; justify-content: flex-end }
+.by-name input { flex: 0 1 320px; height: 36px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--field); font-size: 14px; outline: none }
+.by-name input:focus { border-color: rgba(226, 149, 176, .6) }
+.table-wrap { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
+table { width: 100%; border-collapse: collapse; font-size: 14px }
+th { padding: 0 10px 8px; color: var(--dim); font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line) }
+td { padding: 10px; border-bottom: 1px solid var(--card-line); vertical-align: middle }
+tbody tr:last-child td { border-bottom: 0 }
+.num { text-align: right; font-variant-numeric: tabular-nums }
+td.room { white-space: nowrap }
+td.room a { color: var(--text); font-weight: 600; text-decoration: none }
+td.room a:hover { color: var(--pink-2) }
+td.playing { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2) }
+td.when { color: var(--mute); white-space: nowrap }
+td.acts { text-align: right; white-space: nowrap }
+td.acts .btn { height: 30px; padding: 0 10px; border-radius: 10px }
+.state { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; font-size: 12px; font-weight: 600; color: var(--dim) }
+.state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--track) }
+.state.live { color: var(--cyan) } .state.live::before { background: var(--cyan) }
+.state.closed { color: var(--pink-2) } .state.closed::before { background: var(--pink) }
+.yes { color: var(--cyan); font-weight: 600 } .no { color: var(--dim) }
+
+/* Small multiples: one series each, same layout */
+.multiples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px }
+.mini { padding: 14px 14px 10px; border-radius: 16px; background: var(--raise); border: 1px solid var(--line) }
+.mini-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px }
+.mini-head span { color: var(--mute); font-size: 13px; font-weight: 600 }
+.mini-head b { font-family: var(--display); font-size: 20px; font-variant-numeric: tabular-nums }
+.mini svg { display: block; width: 100%; height: auto; overflow: visible }
+.mini .bar { pointer-events: none }
+.mini .bar { fill: var(--pink); opacity: .55; transition: opacity .15s ease }
+.mini .bar.today { opacity: 1 }
+.mini .hit { fill: transparent; cursor: default }
+.mini .hit:hover + .bar, .mini .hit:focus + .bar { opacity: 1 }
+.mini .base { stroke: var(--track); stroke-width: 1 }
+.mini .day { fill: var(--dim); font-size: 10px; font-family: Figtree, system-ui, sans-serif }
+.as-table { margin-top: 14px }
+.as-table summary { color: var(--mute); font-size: 13px; font-weight: 600; cursor: pointer }
+.as-table table { margin-top: 10px }
+
+/* Events */
+.filters { display: flex; gap: 6px; flex-wrap: wrap }
+.chip { height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--raise); color: var(--mute); font-size: 13px; font-weight: 600;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease, transform .12s var(--ease) }
+.chip:active { transform: scale(.96) }
+.chip[aria-pressed=true] { background: rgba(226, 149, 176, .14); border-color: rgba(226, 149, 176, .45); color: var(--pink-2) }
+.events { list-style: none; margin: 0; padding: 0; max-height: 460px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
+.events li { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 9px 2px; border-bottom: 1px solid var(--card-line); font-size: 14px }
+.events li:last-child { border-bottom: 0 }
+.events time { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap }
+.events .what b { font-weight: 600 }
+.events .what .room { color: var(--mute) }
+.events .what .room a { color: inherit }
+.events .n { height: 20px; padding: 0 8px; display: inline-grid; place-items: center; border-radius: 999px; background: var(--line); color: var(--text-2); font-size: 12px; font-weight: 700 }
+.events .kind { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--track); vertical-align: 1px }
+.events .kind.mod { background: var(--pink) } .events .kind.limit { background: var(--warn) } .events .kind.admin { background: var(--cyan) }
+
+.tip { position: fixed; z-index: 30; padding: 8px 10px; border-radius: 10px; background: #26232B; border: 1px solid var(--line); box-shadow: 0 14px 30px -10px rgba(0,0,0,.7); font-size: 13px; pointer-events: none; white-space: nowrap }
+.tip b { font-variant-numeric: tabular-nums }
+.toast { position: fixed; left: 50%; bottom: 28px; z-index: 40; max-width: calc(100% - 32px); padding: 10px 18px; border-radius: 999px; background: var(--text); color: #16131A; font-size: 14px; font-weight: 600;
+  transform: translate(-50%, 16px); opacity: 0; pointer-events: none; transition: opacity .3s ease, transform .3s var(--ease) }
+.toast.show { opacity: 1; transform: translate(-50%, 0) }
+
+@media (max-width: 900px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .multiples { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+@media (max-width: 560px) {
+  .top { padding: 0 14px }
+  .updated { display: none }
+  .wrap { padding: 16px 12px 48px }
+  .card { padding: 16px 14px }
+  .multiples { grid-template-columns: minmax(0, 1fr) }
+  .by-name { flex-wrap: wrap } .by-name input { flex: 1 1 100% }
+  .events li { grid-template-columns: minmax(0, 1fr) auto } .events time { grid-column: 1 / -1 }
+}
+@media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important } }

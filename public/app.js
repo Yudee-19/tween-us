@@ -97,6 +97,8 @@
       if (m.t === "error") { importing = false; showResults(`<p class="msg">${esc(m.text)}</p>`); toast(m.text); return; }
       if (m.t === "notice") { toast(m.text); return; }
       if (m.t === "kicked") { blocked("You were removed from this room", "The host removed you from this room. You can open a room of your own."); return; }
+      if (m.t === "closed") { blocked("This room is closed", "The site admin closed this room. You can open a room of your own."); return; }
+      if (m.t === "deleted") { blocked("This room was deleted", "The site admin deleted this room and everything in it. You can open a room of your own."); return; }
       if (m.t === "full") { blocked("This room is full", `Up to ${m.max || 20} people can be in a room at once. Try again later, or open a room of your own.`); return; }
       if (m.t === "imported") { importing = false; showResults(""); toast(`Added ${m.count} songs from “${m.name}”`); return; }
       if (m.t !== "state") return;

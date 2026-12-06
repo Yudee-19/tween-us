@@ -52,6 +52,7 @@ const IP_LIMITS = {
   search: [{ k: "s1", max: 6, ms: 60000 }, { k: "sd", max: 40, ms: 86400000 }],
   lookup: [{ k: "l1", max: 20, ms: 60000 }, { k: "ld", max: 300, ms: 86400000 }],
   lyrics: [{ k: "y1", max: 30, ms: 60000 }],
+  login: [{ k: "a1", max: 5, ms: 60000 }, { k: "ad", max: 30, ms: 86400000 }],
 };
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
@@ -64,6 +65,18 @@ class LimitError extends UserError {}
 // One line per notable event, for Cloudflare's Workers Logs (Observability) and `wrangler tail`.
 // Never logs IP addresses or chat text. Search the logs for "sq_event".
 const log = (event, data = {}) => console.log(JSON.stringify({ sq_event: event, ...data }));
+
+// The one Stats object behind the admin dashboard (/admin). Every room reports to it.
+const stats = (env) => env.STATS.get(env.STATS.idFromName("global"));
+// Log an event and add it to the admin dashboard's feed. Never throws.
+async function report(env, event, data = {}) {
+  log(event, data);
+  try {
+    await stats(env).event(event, data.room || "", data);
+  } catch {}
+}
+// Count YouTube API use, in quota units (search 100, playlist pages 1).
+const UNITS = { search: 100, playlists: 1, playlistItems: 1 };
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -96,6 +109,7 @@ export default {
     if (path === "/api/search") return searchRoute(url, env, ip);
     if (path === "/api/lookup") return lookupRoute(url, env, ip);
     if (path === "/api/lyrics") return lyricsRoute(url, env, ip);
+    if (path.startsWith("/api/admin/")) return adminRoute(req, url, env, ip);
 
     const m = path.match(ROOM_WS);
     if (m) {
@@ -115,6 +129,77 @@ export default {
   },
 };
 
+// ---------- Admin (/admin page + /api/admin/*) ----------
+// Sign-in: the ADMIN_PASSWORD secret. A correct password gets a cookie signed with it
+// (HMAC), good for 30 days; changing the password signs everyone out.
+const ADMIN_COOKIE = "sq_admin";
+const ADMIN_DAYS = 30;
+const enc = new TextEncoder();
+async function hmac(secret, text) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return [...new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(text)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+// Compare without leaking how much matched (both sides hashed to the same length first).
+async function sameText(a, b) {
+  const [x, y] = await Promise.all([a, b].map(async (v) => new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(String(v))))));
+  let d = 0;
+  for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
+  return d === 0;
+}
+async function isAdmin(req, env) {
+  if (!env.ADMIN_PASSWORD) return false;
+  const c = (req.headers.get("cookie") || "").split(/;\s*/).find((x) => x.startsWith(ADMIN_COOKIE + "="));
+  const [exp, sig] = (c?.slice(ADMIN_COOKIE.length + 1) || "").split(".");
+  if (!exp || !sig || !(Number(exp) > Date.now())) return false;
+  return sameText(sig, await hmac(env.ADMIN_PASSWORD, "sq-admin." + exp));
+}
+const ROOM_NAME = /^[a-z0-9-]{1,40}$/;
+
+async function adminRoute(req, url, env, ip) {
+  if (!env.ADMIN_PASSWORD) return json({ error: "not_set_up" }, 503);
+  const secure = url.protocol === "https:" ? "; Secure" : "";
+  // Only same-site JSON posts can change anything (on top of the SameSite=Strict cookie).
+  if (req.method === "POST" && !(req.headers.get("content-type") || "").includes("application/json")) return json({ error: "bad_request" }, 400);
+
+  if (url.pathname === "/api/admin/login" && req.method === "POST") {
+    try {
+      await ipLimit(env, ip, "login");
+    } catch (e) {
+      return limited(e);
+    }
+    const { password } = await req.json().catch(() => ({}));
+    if (!(await sameText(String(password || ""), env.ADMIN_PASSWORD))) {
+      await report(env, "admin_login_failed");
+      return json({ error: "wrong_password" }, 401);
+    }
+    const exp = Date.now() + ADMIN_DAYS * 86400000;
+    const res = json({ ok: true });
+    res.headers.set("set-cookie", `${ADMIN_COOKIE}=${exp}.${await hmac(env.ADMIN_PASSWORD, "sq-admin." + exp)}; Path=/api/admin; HttpOnly; SameSite=Strict; Max-Age=${ADMIN_DAYS * 86400}${secure}`);
+    return res;
+  }
+  if (url.pathname === "/api/admin/logout" && req.method === "POST") {
+    const res = json({ ok: true });
+    res.headers.set("set-cookie", `${ADMIN_COOKIE}=; Path=/api/admin; HttpOnly; SameSite=Strict; Max-Age=0${secure}`);
+    return res;
+  }
+
+  if (!(await isAdmin(req, env))) return json({ error: "signed_out" }, 401);
+  if (url.pathname === "/api/admin/stats" && req.method === "GET") {
+    const res = json(await stats(env).dashboard());
+    res.headers.set("cache-control", "no-store");
+    return res;
+  }
+  if (url.pathname === "/api/admin/room" && req.method === "POST") {
+    const { name, action } = await req.json().catch(() => ({}));
+    if (!ROOM_NAME.test(name || "")) return json({ error: "bad_room" }, 400);
+    const room = env.ROOMS.get(env.ROOMS.idFromName(name));
+    if (action === "close" || action === "reopen") return json(await room.adminClose(action === "close"));
+    if (action === "delete") return json(await room.adminDelete());
+    return json({ error: "bad_action" }, 400);
+  }
+  return json({ error: "not_found" }, 404);
+}
+
 // ---------- YouTube ----------
 
 async function ytApi(env, endpoint, params) {
@@ -122,10 +207,13 @@ async function ytApi(env, endpoint, params) {
   const api = new URL("https://www.googleapis.com/youtube/v3/" + endpoint);
   api.search = new URLSearchParams({ ...params, key: env.YOUTUBE_API_KEY });
   const r = await fetch(api);
+  try {
+    await stats(env).count({ quota_units: UNITS[endpoint] || 1, ...(endpoint === "search" ? { searches: 1 } : {}) });
+  } catch {}
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
     const reason = body?.error?.errors?.[0]?.reason || "";
-    if (/quota/i.test(reason)) log("youtube_quota_used_up", { endpoint });
+    if (/quota/i.test(reason)) await report(env, "youtube_quota_used_up", { endpoint });
     if (/quota/i.test(reason)) throw new QuotaError("Today's YouTube search limit is used up. It resets at midnight Pacific time.");
     if (endpoint === "playlistItems" && (reason === "playlistNotFound" || reason === "invalid" || r.status === 404)) throw new UserError("YouTube couldn't find that playlist. Is it public or unlisted?");
     throw new UserError("YouTube returned an error. Try again in a moment.");
@@ -246,7 +334,7 @@ async function loadPlaylist(env, url) {
 async function ipLimit(env, ip, what) {
   const r = await env.LIMITS.get(env.LIMITS.idFromName(ip)).hit(IP_LIMITS[what]);
   if (!r.ok) {
-    log("ip_limited", { what, retry: r.retry });
+    await report(env, "ip_limited", { what, retry: r.retry });
     const e = new LimitError("rate_limited");
     e.retry = r.retry;
     throw e;
@@ -387,6 +475,9 @@ export class Room extends DurableObject {
     this.touched = 0; // when the clean-up alarm was last pushed back
     this.hits = new Map(); // person (cid or socket) -> { kind: [times] } for ROOM_LIMITS
     this.slowTold = new WeakMap(); // socket -> when we last said "slow down"
+    this.pending = {}; // counts not yet sent to Stats
+    this.reportT = null;
+    this.closed = false; // closed by the site admin
     ctx.blockConcurrencyWhile(async () => {
       const saved = await ctx.storage.get("state");
       if (saved) this.state = saved;
@@ -394,6 +485,7 @@ export class Room extends DurableObject {
       this.host = (await ctx.storage.get("host")) || null;
       this.bans = (await ctx.storage.get("bans")) || [];
       this.name = (await ctx.storage.get("name")) || "";
+      this.closed = (await ctx.storage.get("closed")) || false;
       // Rooms made before clean-up existed have no alarm yet: give them one.
       if ((saved || this.chat.length) && !(await ctx.storage.getAlarm())) await this.touch(true);
     });
@@ -422,7 +514,11 @@ export class Room extends DurableObject {
       this.touched = 0;
       return this.touch(true);
     }
-    log("room_deleted", { room: (await this.ctx.storage.get("name")) || "?", reason: "30 days without activity" });
+    await this.event("room_deleted", { reason: "30 days without activity" });
+    this.forget();
+    try {
+      await stats(this.env).roomGone(this.name);
+    } catch {}
     await this.ctx.storage.deleteAll();
     this.state = { queue: [], current: null, playing: false, startedAt: 0, pausedPos: 0, history: [] };
     this.chat = [];
@@ -448,7 +544,7 @@ export class Room extends DurableObject {
   }
 
   full(ws) {
-    log("room_full", { room: this.name });
+    this.event("room_full");
     try {
       ws.send(JSON.stringify({ t: "full", max: MAX_PEOPLE }));
       ws.close(4001, "room full");
@@ -477,7 +573,7 @@ export class Room extends DurableObject {
     const now = Date.now();
     if (now - (this.slowTold.get(ws) || 0) < 3000) return;
     this.slowTold.set(ws, now);
-    log("person_limited", { room: this.name, what: kind });
+    this.event("person_limited", { what: kind });
     this.notice(ws, SLOW[kind]);
   }
 
@@ -530,6 +626,8 @@ export class Room extends DurableObject {
         // A random id the browser keeps, so a refresh is the same person, not a new one.
         const cid = /^[\w-]{8,40}$/.test(m.cid || "") ? m.cid : crypto.randomUUID();
         if (this.bans.includes(cid)) return this.kickSocket(ws);
+        if (this.closed) return this.shut(ws, "closed");
+        this.gone = false;
         if (!att.joined) {
           const here = new Set(this.peerList().map((p) => p.cid));
           if (!here.has(cid) && here.size >= MAX_PEOPLE) return this.full(ws);
@@ -542,7 +640,8 @@ export class Room extends DurableObject {
           this.host = { cid, key };
           await this.ctx.storage.put("host", this.host);
           isHost = true;
-          log("room_opened", { room: this.name });
+          await this.event("room_opened");
+          this.bump("rooms_opened");
         }
         ws.serializeAttachment({ ...att, name, cid, joined: true, host: isHost });
         await this.touch();
@@ -554,11 +653,15 @@ export class Room extends DurableObject {
             this.leaving.delete(cid);
           }
           const elsewhere = this.ctx.getWebSockets().some((w) => w !== ws && w.deserializeAttachment()?.cid === cid);
-          if (!back && !elsewhere) this.note(`${name} joined`);
+          if (!back && !elsewhere) {
+            this.note(`${name} joined`);
+            this.bump("joins");
+          }
         } else if (att.name && att.name !== name) {
           this.note(`${att.name} is now ${name}`);
         }
         this.broadcast();
+        this.reportSoon();
         return;
       }
       case "chat": {
@@ -568,6 +671,7 @@ export class Room extends DurableObject {
         this.chat = [...this.chat, msg].slice(-100);
         await this.ctx.storage.put("chat", this.chat);
         await this.touch();
+        this.bump("messages");
         this.sendAll({ t: "chat", m: msg });
         return;
       }
@@ -592,6 +696,7 @@ export class Room extends DurableObject {
           by: who,
           bycid: att.cid,
         });
+        this.bump("songs_added");
         if (!s.current) this.advance(now);
         break;
       }
@@ -673,7 +778,7 @@ export class Room extends DurableObject {
       case "lock": {
         if (!host || !(m.what in LOCKS)) return;
         s.locks = { ...locks, [m.what]: !!m.on };
-        log("host_lock", { room: this.name, what: m.what, on: !!m.on });
+        await this.event("host_lock", { what: m.what, on: !!m.on });
         this.note(`${who} ${m.on ? "locked" : "unlocked"} ${m.what === "playback" ? "playback" : m.what === "clear" ? "clearing the queue" : "the queue order"}`);
         break;
       }
@@ -685,7 +790,7 @@ export class Room extends DurableObject {
         this.bans = [...this.bans.filter((b) => b !== m.cid), m.cid].slice(-200);
         await this.ctx.storage.put("bans", this.bans);
         for (const w of target) this.kickSocket(w);
-        log("host_removed_person", { room: this.name });
+        await this.event("host_removed_person");
         this.note(`${who} removed ${name} from the room`);
         this.broadcast();
         return;
@@ -697,7 +802,7 @@ export class Room extends DurableObject {
         this.chat = this.chat.filter((x) => x !== msg);
         await this.ctx.storage.put("chat", this.chat);
         this.sendAll({ t: "chatDel", id: msg.id });
-        log("message_deleted", { room: this.name, by: host && msg.cid !== att.cid ? "host" : "author" });
+        await this.event("message_deleted", { by: host && msg.cid !== att.cid ? "host" : "author" });
         return;
       }
       case "clearChat": {
@@ -705,7 +810,7 @@ export class Room extends DurableObject {
         this.chat = [];
         await this.ctx.storage.put("chat", this.chat);
         this.sendAll({ t: "chatlog", msgs: [] });
-        log("chat_cleared", { room: this.name });
+        await this.event("chat_cleared");
         this.note(`${who} cleared the chat`);
         return;
       }
@@ -716,6 +821,82 @@ export class Room extends DurableObject {
     await this.save();
     this.broadcast();
     await this.resolveUpcoming();
+  }
+
+  // ---- Site admin (called from /api/admin) ----
+  shut(ws, why) {
+    try {
+      ws.serializeAttachment({ ...(ws.deserializeAttachment() || {}), joined: false });
+      ws.send(JSON.stringify({ t: why }));
+      ws.close(4004, why);
+    } catch {}
+  }
+  // Close (nobody can join, everyone is sent away) or reopen the room.
+  async adminClose(on) {
+    this.closed = !!on;
+    await this.ctx.storage.put("closed", this.closed);
+    await this.touch(true);
+    if (this.closed) for (const w of this.ctx.getWebSockets()) this.shut(w, "closed");
+    await this.event(this.closed ? "admin_closed_room" : "admin_reopened_room");
+    await this.reportNow();
+    return { ok: true, closed: this.closed };
+  }
+  // Delete everything in the room now and send everyone away.
+  async adminDelete() {
+    for (const w of this.ctx.getWebSockets()) this.shut(w, "deleted");
+    await this.event("admin_deleted_room");
+    this.forget();
+    try {
+      await stats(this.env).roomGone(this.name);
+    } catch {}
+    await this.ctx.storage.deleteAll();
+    this.state = { queue: [], current: null, playing: false, startedAt: 0, pausedPos: 0, history: [] };
+    this.chat = [];
+    this.host = null;
+    this.bans = [];
+    this.closed = false;
+    this.touched = 0;
+    return { ok: true };
+  }
+
+  // Log + admin feed, tagged with this room.
+  event(type, data = {}) {
+    return report(this.env, type, { room: this.name, ...data });
+  }
+
+  // Tell the Stats object how this room is doing (people, what's playing) plus counts since
+  // the last report. Batched: at most one report every few seconds per room.
+  bump(key, n = 1) {
+    this.pending[key] = (this.pending[key] || 0) + n;
+    this.reportSoon();
+  }
+  reportSoon() {
+    if (this.reportT || !this.name || this.gone) return;
+    this.reportT = setTimeout(() => this.reportNow(), 3000);
+  }
+  // The room was just deleted: don't put it back on the dashboard until someone joins again.
+  forget() {
+    clearTimeout(this.reportT);
+    this.reportT = null;
+    this.pending = {};
+    this.gone = true;
+  }
+  async reportNow() {
+    this.reportT = null;
+    if (this.gone) return;
+    const counts = this.pending;
+    this.pending = {};
+    const sockets = this.ctx.getWebSockets();
+    const info = {
+      people: this.peerList().length,
+      playing: this.state.current?.title || "",
+      queue: this.state.queue.length,
+      hostHere: sockets.some((w) => w.deserializeAttachment()?.host),
+      closed: !!this.closed,
+    };
+    try {
+      await stats(this.env).room(this.name, info, counts);
+    } catch {}
   }
 
   // A short message for one person (shown as a toast), e.g. "that's locked".
@@ -761,6 +942,7 @@ export class Room extends DurableObject {
       }
       if (!s.current) this.advance(Date.now());
       await this.save();
+      this.bump("songs_added", take.length);
       this.importing = false; // done importing; matching songs below can run alongside a new import
       const extra = items.length > take.length ? ` (the queue only had room for ${take.length})` : "";
       this.note(`${who} added ${take.length} songs from “${name}”${extra}`);
@@ -775,6 +957,7 @@ export class Room extends DurableObject {
   }
 
   advance(now) {
+    this.reportSoon();
     const s = this.state;
     if (s.current) s.history = [s.current, ...s.history].slice(0, MAX_HISTORY);
     s.current = s.queue.shift() || null;
@@ -801,7 +984,7 @@ export class Room extends DurableObject {
     const day = Math.floor(Date.now() / 86400000);
     let c = (await this.ctx.storage.get("matches")) || {};
     if (c.day !== day) c = { day, n: 0 };
-    if (c.n >= MAX_MATCHES_PER_DAY) log("room_match_limit", { room: this.name });
+    if (c.n >= MAX_MATCHES_PER_DAY) await this.event("room_match_limit");
     if (c.n >= MAX_MATCHES_PER_DAY) throw new LimitError("room match limit");
     c.n++;
     await this.ctx.storage.put("matches", c);
@@ -869,6 +1052,7 @@ export class Room extends DurableObject {
     } catch {}
     const att = ws.deserializeAttachment() || {};
     this.broadcast(ws);
+    this.reportSoon();
     if (!att.joined || !att.cid || this.bans.includes(att.cid)) return;
     const stillHere = () => this.ctx.getWebSockets().some((w) => w !== ws && w.deserializeAttachment()?.cid === att.cid);
     if (stillHere()) return; // another tab of the same browser is open
@@ -931,5 +1115,93 @@ export class Limiter extends DurableObject {
   async alarm() {
     this.data = null;
     await this.ctx.storage.deleteAll();
+  }
+}
+
+// ---------- Stats (admin dashboard) ----------
+
+// Days for the dashboard follow YouTube's quota day, which resets at midnight Pacific time.
+const quotaDay = (t = Date.now()) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+const COUNTERS = ["rooms_opened", "joins", "songs_added", "messages", "searches", "quota_units", "limited"];
+
+// One object for the whole site: what each room last reported, daily totals and an event feed.
+// Holds room names and numbers only; no chat, names of people or IP addresses.
+export class Stats extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS rooms (name TEXT PRIMARY KEY, people INTEGER, playing TEXT, queue INTEGER,
+      host_here INTEGER, closed INTEGER, last_active INTEGER, first_seen INTEGER)`);
+    this.sql.exec("CREATE TABLE IF NOT EXISTS daily (day TEXT, key TEXT, n INTEGER, PRIMARY KEY (day, key))");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, type TEXT, room TEXT, detail TEXT, n INTEGER)");
+  }
+
+  count(counts) {
+    const day = quotaDay();
+    for (const [k, n] of Object.entries(counts || {})) {
+      if (!COUNTERS.includes(k) || !(n > 0)) continue;
+      this.sql.exec("INSERT INTO daily (day, key, n) VALUES (?, ?, ?) ON CONFLICT (day, key) DO UPDATE SET n = n + excluded.n", day, k, n);
+    }
+  }
+
+  room(name, info, counts) {
+    if (!name) return;
+    const now = Date.now();
+    this.sql.exec(
+      `INSERT INTO rooms (name, people, playing, queue, host_here, closed, last_active, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (name) DO UPDATE SET people = excluded.people, playing = excluded.playing, queue = excluded.queue,
+       host_here = excluded.host_here, closed = excluded.closed, last_active = excluded.last_active`,
+      name, info.people | 0, String(info.playing || "").slice(0, 200), info.queue | 0, info.hostHere ? 1 : 0, info.closed ? 1 : 0, now, now
+    );
+    this.count(counts);
+  }
+
+  roomGone(name) {
+    this.sql.exec("DELETE FROM rooms WHERE name = ?", name);
+  }
+
+  // Repeats of the same event in the same room within a minute are counted on one row.
+  event(type, room, data) {
+    const now = Date.now();
+    const { room: _r, ...rest } = data || {};
+    const detail = JSON.stringify(rest);
+    if (type === "person_limited" || type === "ip_limited") this.count({ limited: 1 });
+    const last = this.sql.exec("SELECT id, at, detail FROM events WHERE type = ? AND room = ? ORDER BY id DESC LIMIT 1", type, room).toArray()[0];
+    if (last && now - last.at < 60000 && last.detail === detail) {
+      this.sql.exec("UPDATE events SET n = n + 1, at = ? WHERE id = ?", now, last.id);
+    } else {
+      this.sql.exec("INSERT INTO events (at, type, room, detail, n) VALUES (?, ?, ?, ?, 1)", now, type, room, detail);
+      this.sql.exec("DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - 500");
+    }
+  }
+
+  dashboard() {
+    const now = Date.now();
+    const days = [];
+    for (let i = 6; i >= 0; i--) days.push(quotaDay(now - i * 86400000));
+    const daily = {};
+    for (const d of days) daily[d] = Object.fromEntries(COUNTERS.map((k) => [k, 0]));
+    for (const r of this.sql.exec("SELECT day, key, n FROM daily WHERE day >= ?", days[0])) {
+      if (daily[r.day]) daily[r.day][r.key] = r.n;
+    }
+    // Old daily rows aren't needed after a month.
+    this.sql.exec("DELETE FROM daily WHERE day < ?", quotaDay(now - 31 * 86400000));
+    // A room that hasn't reported for 10 minutes while "busy" probably shut down without saying so.
+    const rooms = this.sql
+      .exec("SELECT * FROM rooms ORDER BY (people > 0) DESC, last_active DESC LIMIT 100")
+      .toArray()
+      .map((r) => ({ ...r, people: r.people > 0 && now - r.last_active > 10 * 60000 ? 0 : r.people }));
+    const totals = this.sql.exec("SELECT COUNT(*) AS rooms, SUM(people) AS people FROM rooms WHERE people > 0 AND last_active > ?", now - 10 * 60000).toArray()[0];
+    return {
+      now,
+      today: days[6],
+      days,
+      daily,
+      quotaLimit: 10000,
+      rooms,
+      roomCount: this.sql.exec("SELECT COUNT(*) AS n FROM rooms").one().n,
+      live: { rooms: totals.rooms || 0, people: totals.people || 0 },
+      events: this.sql.exec("SELECT * FROM events ORDER BY at DESC LIMIT 100").toArray(),
+    };
   }
 }

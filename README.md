@@ -88,5 +88,8 @@ Paste a playlist or album link into the search box to add up to 200 songs at onc
   skipping; per-visitor limits on search (6 a minute, 40 a day), link lookups and lyrics.
 - **Clean-up:** a room is deleted 30 days after its last activity. To try it locally:
   `npx wrangler dev --var ROOM_IDLE_SECONDS:20`.
+- **Admin dashboard:** `/admin`, signed in with the `ADMIN_PASSWORD` secret
+  (`npx wrangler secret put ADMIN_PASSWORD`; locally, put it in `.dev.vars`). Live rooms,
+  YouTube quota, daily totals, the moderation feed, and close / delete for any room.
 - Anyone who has a room link can join that room. Room names are random, so they're hard
   to guess, but don't post a link publicly if you want to keep the room to yourselves.
