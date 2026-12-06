@@ -569,16 +569,46 @@
     return m ? m[1] : null;
   }
   function showResults(html) { $("#results").innerHTML = html; }
+  // Search results come in two kinds: "songs" (official album-art uploads) and "videos".
+  // Each kind costs one YouTube search, so the other tab is only fetched when it's opened.
+  let searchQ = "", searchType = "songs";
+  const searchCache = {}; // { songs: [...], videos: [...] } for the current query
+  function resultsHead() {
+    const tab = (t, label) => `<button type="button" role="tab" data-type="${t}" aria-selected="${searchType === t}">${label}</button>`;
+    return `<div class="rhead"><div class="rtabs" role="tablist" aria-label="Result type">${tab("songs", "Songs")}${tab("videos", "Videos")}</div>` +
+      `<button type="button" class="ibtn" data-a="close" aria-label="Close results">${icon("x")}</button></div>`;
+  }
   function renderResults() {
     showResults(
-      `<div class="rhead"><span>Results</span><button type="button" class="ibtn" data-a="close" aria-label="Close results">${icon("x")}</button></div>` +
+      resultsHead() +
         results.map((it, i) => `
-          <div class="res">
+          <div class="res${it.song ? " song" : ""}">
             <img src="${thumb(it.id)}" alt="" loading="lazy">
-            <span class="qtext"><b>${esc(it.title)}</b><span>${esc(it.channel)}</span></span>
+            <span class="qtext"><b>${esc(it.title)}</b><span>${esc(it.channel)}${it.song ? "" : searchType === "songs" ? " · video" : ""}</span></span>
             <button class="add" type="button" data-i="${i}" ${it.added ? "disabled" : ""}>${it.added ? "Added" : "Add"}</button>
           </div>`).join("")
     );
+  }
+  async function fetchResults(type) {
+    searchType = type;
+    if (searchCache[type]) { results = searchCache[type]; renderResults(); return; }
+    showResults(resultsHead() + `<p class="msg">Searching ${type}…</p>`);
+    const q = searchQ;
+    const r = await fetch("/api/search?" + new URLSearchParams({ q, type }));
+    const d = await r.json().catch(() => ({}));
+    if (q !== searchQ) return; // a newer search started meanwhile
+    if (r.status === 501) {
+      showResults(`<p class="msg">Search isn't set up on this site yet. You can still
+        <a href="https://www.youtube.com/results?search_query=${encodeURIComponent(q)}" target="_blank" rel="noopener">find it on YouTube</a> and paste the link here.</p>`);
+      return;
+    }
+    if (!r.ok) throw new Error(/quota/i.test(d.error || "") ? "Today's YouTube search limit is used up. Paste a YouTube link instead." : "Search failed. Try again, or paste a YouTube link.");
+    searchCache[type] = results = d.items || [];
+    if (!results.length) {
+      showResults(resultsHead() + `<p class="msg">No ${type} found for that.${type === "songs" ? " Try Videos." : ""}</p>`);
+      return;
+    }
+    renderResults();
   }
   function add(item) {
     send({ t: "add", item: { id: item.id, title: item.title, channel: item.channel } });
@@ -607,18 +637,9 @@
         showResults("");
         return;
       }
-      showResults(`<p class="msg">Searching…</p>`);
-      const r = await fetch("/api/search?q=" + encodeURIComponent(q));
-      const d = await r.json().catch(() => ({}));
-      if (r.status === 501) {
-        showResults(`<p class="msg">Search isn't set up on this site yet. You can still
-          <a href="https://www.youtube.com/results?search_query=${encodeURIComponent(q)}" target="_blank" rel="noopener">find it on YouTube</a> and paste the link here.</p>`);
-        return;
-      }
-      if (!r.ok) throw new Error(/quota/i.test(d.error || "") ? "Today's YouTube search limit is used up. Paste a YouTube link instead." : "Search failed. Try again, or paste a YouTube link.");
-      results = d.items || [];
-      if (!results.length) { showResults(`<p class="msg">No videos found for that.</p>`); return; }
-      renderResults();
+      searchQ = q;
+      for (const k of Object.keys(searchCache)) delete searchCache[k];
+      await fetchResults("songs");
     } catch (err) {
       showResults(`<p class="msg">${esc(err.message)}</p>`);
     }
@@ -628,6 +649,10 @@
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.a === "close") { showResults(""); return; }
+    if (b.dataset.type) {
+      if (b.dataset.type !== searchType) fetchResults(b.dataset.type).catch((err) => showResults(resultsHead() + `<p class="msg">${esc(err.message)}</p>`));
+      return;
+    }
     const it = results[Number(b.dataset.i)];
     if (!it) return;
     add(it);
@@ -641,7 +666,8 @@
     if (e.key === "Escape") { showResults(""); closeMenu(); toggleReacts(false); }
   });
   document.addEventListener("click", (e) => {
-    if (!e.target.closest("#results, .searchForm") && $("#results").innerHTML && !isNarrow()) showResults("");
+    // (A button that re-drew the results is no longer on the page; that click came from inside.)
+    if (e.target.isConnected && !e.target.closest("#results, .searchForm") && $("#results").innerHTML && !isNarrow()) showResults("");
     if (!e.target.closest("#rowMenu, .qmore")) closeMenu();
     if (!e.target.closest("#reacts, #reactToggle")) toggleReacts(false);
   });

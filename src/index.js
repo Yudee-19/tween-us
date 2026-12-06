@@ -65,20 +65,33 @@ async function ytApi(env, endpoint, params) {
   return body;
 }
 
-async function ytSearch(env, q, max = 10, music = false) {
+// mode "videos": YouTube's normal ranking (music videos, lyric videos, live, covers).
+// mode "songs": the official album-art uploads from YouTube Music's auto-made "Artist - Topic"
+// channels. Every one of those has "Provided to YouTube by …" in its description, so adding
+// that phrase to the query brings them to the top (about 9 in 10 results). Same quota cost.
+async function ytSearch(env, q, max = 10, mode = "videos") {
+  const songs = mode === "songs";
   const cache = caches.default;
   const cacheKey = new Request(
-    `https://song-queue.cache/search?m=${music ? 1 : 0}&n=${max}&q=` + encodeURIComponent(q.toLowerCase())
+    `https://song-queue.cache/search?m=${songs ? "s" : "v"}&n=${max}&q=` + encodeURIComponent(q.toLowerCase())
   );
   const hit = await cache.match(cacheKey);
   if (hit) return hit.json();
 
-  const params = { part: "snippet", type: "video", videoEmbeddable: "true", maxResults: String(max), q };
-  if (music) params.videoCategoryId = "10";
+  const params = {
+    part: "snippet", type: "video", videoEmbeddable: "true", maxResults: String(max),
+    q: songs ? `${q} "provided to youtube by"` : q,
+  };
   const data = await ytApi(env, "search", params);
-  const items = (data.items || [])
+  let items = (data.items || [])
     .filter((it) => VIDEO_ID.test(it?.id?.videoId || ""))
-    .map((it) => ({ id: it.id.videoId, title: decode(it.snippet?.title), channel: decode(it.snippet?.channelTitle) }));
+    .map((it) => {
+      const channel = decode(it.snippet?.channelTitle);
+      const song = / - Topic$/.test(channel);
+      return { id: it.id.videoId, title: decode(it.snippet?.title), channel: channel.replace(/ - Topic$/, ""), song };
+    });
+  // Official songs first, keeping YouTube's order within each group.
+  if (songs) items = [...items.filter((i) => i.song), ...items.filter((i) => !i.song)];
 
   // The Cache API only stores on a custom domain; on workers.dev this is a no-op.
   await cache.put(
@@ -163,8 +176,9 @@ async function searchRoute(url, env) {
   const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
   if (!q) return json({ items: [] });
   if (!env.YOUTUBE_API_KEY) return json({ error: "no_key" }, 501);
+  const mode = url.searchParams.get("type") === "videos" ? "videos" : "songs";
   try {
-    return json({ items: await ytSearch(env, q) });
+    return json({ items: await ytSearch(env, q, 10, mode), type: mode });
   } catch (e) {
     return json({ error: e instanceof QuotaError ? "quotaExceeded" : "youtube_error" }, 502);
   }
@@ -497,7 +511,9 @@ export class Room extends DurableObject {
     const cacheKey = "yt:" + q.toLowerCase();
     const known = await this.ctx.storage.get(cacheKey);
     if (known) return known;
-    const [hit] = await ytSearch(this.env, q, 1, true);
+    // Prefer the official album-art upload (same song as Spotify, no video intro or skits).
+    const found = await ytSearch(this.env, q, 3, "songs");
+    const hit = found.find((f) => f.song) || found[0];
     if (hit) await this.ctx.storage.put(cacheKey, hit.id);
     return hit?.id || null;
   }

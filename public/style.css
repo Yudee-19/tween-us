@@ -189,6 +189,14 @@ kbd { position: absolute; right: 12px; min-width: 28px; height: 26px; display: g
 .res { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 6px; border-radius: 12px }
 .res:hover { background: var(--hover) }
 .res img { width: 60px; height: 40px; object-fit: cover; border-radius: 9px; display: block; background: #000 }
+/* Official songs: show the album art square (it sits in the middle of the 16:9 thumbnail). */
+.res.song img { width: 44px; height: 44px; justify-self: center; border-radius: 8px }
+/* Songs | Videos switch above the results */
+.rtabs { display: flex; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--line) }
+.rtabs button { height: 30px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--mute); font-size: 13px; font-weight: 700;
+  transition: background-color .15s, color .15s }
+.rtabs button:hover { color: var(--text) }
+.rtabs button[aria-selected=true] { background: var(--line); color: var(--text) }
 .add { height: 34px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--pink); color: var(--pink-ink); font-weight: 700; font-size: 13px }
 .add:disabled { background: var(--line); color: var(--mute); cursor: default }
 @media (min-width: 1100px) {
