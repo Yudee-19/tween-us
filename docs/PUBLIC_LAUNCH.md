@@ -25,6 +25,13 @@ What breaks or gets risky with strangers is below, most important first.
 - **Privacy policy + terms of use.** The site stores chat messages and a random browser id
   (`localStorage`). A privacy policy is also required by the YouTube API terms. Keep the
   LRCLIB credit for lyrics.
+  - **Drafts exist** (2026-12-06) on the design canvas, row "Legal pages — draft for public
+    launch": Privacy Policy, Terms of Use, Community Guidelines, Copyright & Takedown
+    (https://claude.ai/artifact/7XsbBBsM1mZymisixhLJao#artboard-Privacy). They describe what
+    the app does today and include YouTube's required wording. Still to do: fill the
+    `[PLACEHOLDERS]`, build the 30-day room cleanup they promise, consider youtube-nocookie +
+    a consent prompt for EU/UK, register a DMCA agent if US-based, lawyer review, then add
+    them as real pages on the site and link them from the footer.
 
 ## 2. So strangers can't ruin rooms
 
