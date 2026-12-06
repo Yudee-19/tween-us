@@ -3,6 +3,8 @@
   "name": "song-queue",
   "main": "src/index.js",
   "compatibility_date": "2025-09-01",
+  // Custom domain (the yudee.app zone is on this Cloudflare account). workers.dev keeps working too.
+  "routes": [{ "pattern": "sang.yudee.app", "custom_domain": true }],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",

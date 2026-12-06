@@ -56,7 +56,7 @@ a{color:#EDB0C5}a:hover{color:#F6CCDA}
     <div style="margin-top: 44px; max-width: 760px; padding: 26px 28px; border-radius: 26px; background: rgba(26,24,29,.86); border: 1px solid #252329">
       <h2 style="margin: 0; font-family: 'Funnel Display', Figtree, sans-serif; font-weight: 700; font-size: 20px">In short</h2>
       <ul style="margin: 14px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; color: #DAD6DD; font-size: 16px; line-height: 1.55">
-          <li style="display: flex; gap: 12px; align-items: flex-start"><span aria-hidden="true" style="flex: none; margin-top: 9px; width: 7px; height: 7px; border-radius: 50%; background: #E295B0"></span><span>Song Queue doesn&#x27;t host or download music. Videos play in YouTube&#x27;s own player.</span></li>
+          <li style="display: flex; gap: 12px; align-items: flex-start"><span aria-hidden="true" style="flex: none; margin-top: 9px; width: 7px; height: 7px; border-radius: 50%; background: #E295B0"></span><span>Song Queue doesn&#x27;t host any songs, videos or other copyrighted material on its servers. Everything is fetched from where it lives when you play it.</span></li>
           <li style="display: flex; gap: 12px; align-items: flex-start"><span aria-hidden="true" style="flex: none; margin-top: 9px; width: 7px; height: 7px; border-radius: 50%; background: #E295B0"></span><span>To remove a video, report it to YouTube. Once it&#x27;s gone there, it can&#x27;t play here either.</span></li>
           <li style="display: flex; gap: 12px; align-items: flex-start"><span aria-hidden="true" style="flex: none; margin-top: 9px; width: 7px; height: 7px; border-radius: 50%; background: #E295B0"></span><span>For anything else on Song Queue, like chat or room content, email 7.yudee@gmail.com.</span></li>
       </ul>
@@ -75,7 +75,9 @@ a{color:#EDB0C5}a:hover{color:#F6CCDA}
       <article class="doc" style="flex: 999 1 560px; min-width: 0; max-width: 760px">
         <section id="how" style="padding-top: 40px">
           <h2>How Song Queue handles music</h2>
-          <ul><li><b>Videos</b> play through YouTube's official embedded player. We don't download, copy or store them.</li><li><b>Lyrics</b> come from LRCLIB and are shown with credit to it.</li><li><b>Spotify imports</b> read only the names of the songs in a public playlist or album.</li></ul>
+          <p><b>Song Queue doesn't host any songs, videos, lyrics or other copyrighted material on its servers.</b> Everything you hear and see is fetched from where it lives, at the moment you play it:</p>
+          <ul><li><b>Videos and music</b> play through YouTube's official embedded player, straight from YouTube. We don't download, copy or store them.</li><li><b>Album art and thumbnails</b> load directly from YouTube's image servers.</li><li><b>Lyrics</b> are fetched from LRCLIB when a song plays and shown with credit to it. To reduce load on LRCLIB, a song's lyrics may be cached briefly (up to a day); they aren't kept beyond that.</li><li><b>Spotify imports</b> read only the names of the songs in a public playlist or album.</li></ul>
+          <p>For each room, our servers keep only what's needed to run it: song titles, channel names and YouTube video links, the queue, recently played songs and the chat.</p>
         </section>
         <section id="youtube" style="padding-top: 40px">
           <h2>If a YouTube video infringes your rights</h2>
