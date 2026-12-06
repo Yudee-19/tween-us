@@ -18,6 +18,14 @@ const json = (data, status = 200) =>
     headers: { "content-type": "application/json; charset=utf-8" },
   });
 
+// Random, hard-to-guess room names like "tidal-l9xei" (same style the app makes).
+const ROOM_WORDS = ["mango", "velvet", "echo", "tidal", "lunar", "pixel", "cobalt", "honey", "static", "orbit"];
+function newRoomName() {
+  const b = crypto.getRandomValues(new Uint8Array(6));
+  const tail = [...b.slice(1)].map((x) => "abcdefghijklmnopqrstuvwxyz0123456789"[x % 36]).join("");
+  return ROOM_WORDS[b[0] % ROOM_WORDS.length] + "-" + tail;
+}
+
 const decode = (s) =>
   String(s ?? "")
     .replace(/&quot;/g, '"')
@@ -44,6 +52,11 @@ export default {
     }
 
     if (path.startsWith("/api/")) return json({ error: "not_found" }, 404);
+
+    // "Open a room": make up a room name and go there.
+    if (path === "/new") return Response.redirect(new URL("/?r=" + newRoomName(), url).toString(), 302);
+    // The homepage lives at "/"; a room link ("/?r=name") still opens the room itself.
+    if (path === "/" && !url.searchParams.get("r")) return env.ASSETS.fetch(new Request(new URL("/home", url), req));
     return env.ASSETS.fetch(req);
   },
 };

@@ -31,9 +31,12 @@ What breaks or gets risky with strangers is below, most important first.
     the app does today and include YouTube's required wording. Filled in for a single
     developer in India (yudee, 7.yudee@gmail.com, yudee.dev, x.com/yudeeboi; Indian law; dated
     6 Dec 2026), with DPDP Act 2023 rights, under-18 parental permission and an IT Rules 2021
-    Grievance Officer (24 h acknowledgement, 15-day resolution). Still to do: build the 30-day
-    room cleanup they promise, consider youtube-nocookie + a consent prompt for EU/UK, lawyer
-    review, then add them as real pages on the site and link them from the footer.
+    Grievance Officer (24 h acknowledgement, 15-day resolution). **On the site** (not yet
+    deployed) at `/privacy`, `/terms`, `/guidelines`, `/copyright`, linked from the homepage
+    footer. Still to do: build the 30-day room cleanup they promise, consider youtube-nocookie
+    + a consent prompt for EU/UK, lawyer review.
+- **Homepage** at `/` (desktop + phone layouts, from the canvas "Homepage · final"); `/new`
+  makes a room; room links `/?r=name` still open the room directly.
 
 ## 2. So strangers can't ruin rooms
 
