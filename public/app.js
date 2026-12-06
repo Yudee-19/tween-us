@@ -54,6 +54,7 @@
   let player = null, playerReady = false, loadedKey = null;
   let results = [], importing = false, joined = false, soundLocked = false;
   let showHistory = false;
+  let stopped = false; // the room turned us away (full); don't reconnect
 
   const send = (m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
   const pos = () => (!S?.current ? 0 : S.playing ? (Date.now() + offset - S.startedAt) / 1000 : S.pausedPos);
@@ -84,6 +85,7 @@
       if (m.t === "chat") { addChat(m.m); return; }
       if (m.t === "react") { floatReaction(m.e, isMe(m) ? "you" : m.name); return; }
       if (m.t === "error") { importing = false; showResults(`<p class="msg">${esc(m.text)}</p>`); toast(m.text); return; }
+      if (m.t === "full") { blocked("This room is full", `Up to ${m.max || 20} people can be in a room at once. Try again later, or open a room of your own.`); return; }
       if (m.t === "imported") { importing = false; showResults(""); toast(`Added ${m.count} songs from “${m.name}”`); return; }
       if (m.t !== "state") return;
       offset = m.now - Date.now();
@@ -92,7 +94,7 @@
       render();
       sync();
     };
-    ws.onclose = () => { setConn(false); setTimeout(connect, Math.min(10000, 500 * 2 ** retry++)); };
+    ws.onclose = () => { setConn(false); if (!stopped) setTimeout(connect, Math.min(10000, 500 * 2 ** retry++)); };
   }
 
   // ---- Tabs (phone) ----
@@ -553,7 +555,7 @@
     // Join screen
     if (!$("#gate").hidden) {
       $("#gateRoom").textContent = `Room ${room} · ${listeningTxt}`;
-      $("#gateNow").hidden = !c || $("#gate").classList.contains("rename");
+      $("#gateNow").hidden = !c || $("#gate").classList.contains("rename") || stopped;
       if (c) {
         $("#gateSong").textContent = c.title;
         $("#gateBy").textContent = `${c.by ? `added by ${c.by}` : c.channel}${n ? ` · ${n} more up next` : ""}`;
@@ -568,6 +570,7 @@
     const m = s.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/);
     return m ? m[1] : null;
   }
+  const waitText = (sec) => (sec > 5400 ? `${Math.round(sec / 3600)} hours` : sec > 90 ? `${Math.round(sec / 60)} minutes` : "a minute");
   function showResults(html) { $("#results").innerHTML = html; }
   // Search results come in two kinds: "songs" (official album-art uploads) and "videos".
   // Each kind costs one YouTube search, so the other tab is only fetched when it's opened.
@@ -602,6 +605,7 @@
         <a href="https://www.youtube.com/results?search_query=${encodeURIComponent(q)}" target="_blank" rel="noopener">find it on YouTube</a> and paste the link here.</p>`);
       return;
     }
+    if (r.status === 429) throw new Error(`You've searched a lot. Try again in ${waitText(d.retry)}, or paste a YouTube link.`);
     if (!r.ok) throw new Error(/quota/i.test(d.error || "") ? "Today's YouTube search limit is used up. Paste a YouTube link instead." : "Search failed. Try again, or paste a YouTube link.");
     searchCache[type] = results = d.items || [];
     if (!results.length) {
@@ -631,6 +635,7 @@
       }
       if (id) {
         const r = await fetch("/api/lookup?id=" + id);
+        if (r.status === 429) throw new Error(`Too many links at once. Try again in ${waitText((await r.json().catch(() => ({}))).retry)}.`);
         if (!r.ok) throw new Error("That link doesn't point to a playable YouTube video.");
         add(await r.json());
         input.value = "";
@@ -861,9 +866,23 @@
     $("#name").focus();
     $("#name").select();
   }
-  $("#rename").addEventListener("click", openRename);
-  $("#peopleBtn").addEventListener("click", () => { if (joined) openRename(); });
-  $("#gate").addEventListener("click", (e) => { if (e.target.id === "gate" && joined) $("#gate").hidden = true; });
+  $("#rename").addEventListener("click", () => { if (!stopped) openRename(); });
+  $("#peopleBtn").addEventListener("click", () => { if (joined && !stopped) openRename(); });
+  $("#gate").addEventListener("click", (e) => { if (e.target.id === "gate" && joined && !stopped) $("#gate").hidden = true; });
+
+  // The room turned us away: say why, stop the music, offer a new room.
+  function blocked(title, text) {
+    stopped = true;
+    const g = $("#gate");
+    g.classList.remove("rename");
+    g.classList.add("stopped");
+    $("#gateTitle").textContent = title;
+    $("#gateText").textContent = text;
+    $("#gateNow").hidden = true;
+    g.hidden = false;
+    if (playerReady) player.stopVideo();
+    setConn(false);
+  }
 
   function unlockSound() {
     if (!soundLocked) return;

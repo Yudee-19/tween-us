@@ -13,8 +13,15 @@
     "run_worker_first": true
   },
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      // Per-visitor request counts for the search / link / lyrics limits.
+      { "name": "LIMITS", "class_name": "Limiter" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Limiter"] }
+  ],
   "observability": { "enabled": true }
 }

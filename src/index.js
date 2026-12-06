@@ -8,12 +8,50 @@ const MAX_HISTORY = 20;
 // A room and everything in it is deleted after this long without activity (Privacy Policy: 30 days).
 // ROOM_IDLE_SECONDS can shorten it for local testing, e.g. `npx wrangler dev --var ROOM_IDLE_SECONDS:20`.
 const ROOM_IDLE_DAYS = 30;
+const MAX_PEOPLE = 20; // different browsers in one room
+const MAX_SOCKETS = 40; // open tabs in one room
+// Spotify songs are matched with a YouTube search (100 quota units each); cap it per room per day.
+const MAX_MATCHES_PER_DAY = 40;
+
+// How often one person may do each thing in a room: [max, per milliseconds], all must pass.
+const ROOM_LIMITS = {
+  chat: [[5, 5000], [30, 60000]],
+  react: [[10, 5000]],
+  add: [[10, 10000], [40, 600000]],
+  import: [[3, 600000]],
+  playback: [[8, 10000], [30, 60000]], // play, pause, seek, skip, play now
+  edit: [[30, 10000], [120, 60000]], // remove, clear, move
+  hello: [[10, 60000]], // joining and name changes
+  host: [[20, 10000]],
+};
+const KIND = {
+  chat: "chat", react: "react", add: "add", import: "import",
+  play: "playback", pause: "playback", seek: "playback", skip: "playback", playNow: "playback",
+  remove: "edit", clear: "edit", move: "edit", moveTo: "edit", hello: "hello",
+};
+const SLOW = {
+  chat: "You're sending messages too fast. Wait a few seconds.",
+  add: "You're adding songs too fast. Wait a bit.",
+  import: "That's a lot of playlists. Wait a few minutes before importing another.",
+  playback: "Too many skips and seeks. Wait a few seconds.",
+  edit: "Too many queue changes at once. Wait a few seconds.",
+  hello: "Too many name changes. Wait a minute.",
+};
+
+// Per visitor (IP address) limits on the HTTP routes. Only requests that reach YouTube or
+// LRCLIB count; cached answers are free. Searches protect the shared YouTube quota.
+const IP_LIMITS = {
+  search: [{ k: "s1", max: 6, ms: 60000 }, { k: "sd", max: 40, ms: 86400000 }],
+  lookup: [{ k: "l1", max: 20, ms: 60000 }, { k: "ld", max: 300, ms: 86400000 }],
+  lyrics: [{ k: "y1", max: 30, ms: 60000 }],
+};
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
 // An error whose message is safe and useful to show to people.
 class UserError extends Error {}
 class QuotaError extends UserError {}
+class LimitError extends UserError {}
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -42,9 +80,10 @@ export default {
     const url = new URL(req.url);
     const path = url.pathname;
 
-    if (path === "/api/search") return searchRoute(url, env);
-    if (path === "/api/lookup") return lookupRoute(url);
-    if (path === "/api/lyrics") return lyricsRoute(url);
+    const ip = req.headers.get("cf-connecting-ip") || "local";
+    if (path === "/api/search") return searchRoute(url, env, ip);
+    if (path === "/api/lookup") return lookupRoute(url, env, ip);
+    if (path === "/api/lyrics") return lyricsRoute(url, env, ip);
 
     const m = path.match(ROOM_WS);
     if (m) {
@@ -85,7 +124,8 @@ async function ytApi(env, endpoint, params) {
 // mode "songs": the official album-art uploads from YouTube Music's auto-made "Artist - Topic"
 // channels. Every one of those has "Provided to YouTube by …" in its description, so adding
 // that phrase to the query brings them to the top (about 9 in 10 results). Same quota cost.
-async function ytSearch(env, q, max = 10, mode = "videos") {
+// beforeApi runs only when the answer isn't cached (it may throw to stop the search).
+async function ytSearch(env, q, max = 10, mode = "videos", beforeApi) {
   const songs = mode === "songs";
   const cache = caches.default;
   const cacheKey = new Request(
@@ -94,6 +134,7 @@ async function ytSearch(env, q, max = 10, mode = "videos") {
   const hit = await cache.match(cacheKey);
   if (hit) return hit.json();
 
+  if (beforeApi) await beforeApi();
   const params = {
     part: "snippet", type: "video", videoEmbeddable: "true", maxResults: String(max),
     q: songs ? `${q} "provided to youtube by"` : q,
@@ -188,22 +229,39 @@ async function loadPlaylist(env, url) {
 
 // ---------- HTTP routes ----------
 
-async function searchRoute(url, env) {
+// Count one request from this visitor; throws LimitError when over a limit.
+async function ipLimit(env, ip, what) {
+  const r = await env.LIMITS.get(env.LIMITS.idFromName(ip)).hit(IP_LIMITS[what]);
+  if (!r.ok) {
+    const e = new LimitError("rate_limited");
+    e.retry = r.retry;
+    throw e;
+  }
+}
+const limited = (e) => json({ error: "rate_limited", retry: e.retry }, 429);
+
+async function searchRoute(url, env, ip) {
   const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
   if (!q) return json({ items: [] });
   if (!env.YOUTUBE_API_KEY) return json({ error: "no_key" }, 501);
   const mode = url.searchParams.get("type") === "videos" ? "videos" : "songs";
   try {
-    return json({ items: await ytSearch(env, q, 10, mode), type: mode });
+    return json({ items: await ytSearch(env, q, 10, mode, () => ipLimit(env, ip, "search")), type: mode });
   } catch (e) {
+    if (e instanceof LimitError) return limited(e);
     return json({ error: e instanceof QuotaError ? "quotaExceeded" : "youtube_error" }, 502);
   }
 }
 
 // Title lookup for a pasted link via YouTube oEmbed (no API key needed).
-async function lookupRoute(url) {
+async function lookupRoute(url, env, ip) {
   const id = url.searchParams.get("id") || "";
   if (!VIDEO_ID.test(id)) return json({ error: "bad_id" }, 400);
+  try {
+    await ipLimit(env, ip, "lookup");
+  } catch (e) {
+    return limited(e);
+  }
   const r = await fetch(
     "https://www.youtube.com/oembed?format=json&url=" +
       encodeURIComponent("https://www.youtube.com/watch?v=" + id)
@@ -216,7 +274,7 @@ async function lookupRoute(url) {
 // Lyrics from LRCLIB (free, no key). YouTube titles are messy
 // ("Artist - Song (Official Video) | Movie"), so try a few cleaned-up queries
 // and score the results by artist, title and song length.
-async function lyricsRoute(url) {
+async function lyricsRoute(url, env, ip) {
   const title = (url.searchParams.get("title") || "").slice(0, 200);
   const artist = (url.searchParams.get("artist") || "").slice(0, 100);
   const dur = Math.round(Number(url.searchParams.get("dur")) || 0);
@@ -228,6 +286,11 @@ async function lyricsRoute(url) {
   );
   const hit = await cache.match(cacheKey);
   if (hit) return hit;
+  try {
+    await ipLimit(env, ip, "lyrics");
+  } catch (e) {
+    return limited(e);
+  }
 
   const base = title
     .split("|")[0]
@@ -306,6 +369,8 @@ export class Room extends DurableObject {
     this.importing = false;
     this.leaving = new Map(); // cid -> timer for a "left" note that waits in case it was just a refresh
     this.touched = 0; // when the clean-up alarm was last pushed back
+    this.hits = new Map(); // person (cid or socket) -> { kind: [times] } for ROOM_LIMITS
+    this.slowTold = new WeakMap(); // socket -> when we last said "slow down"
     ctx.blockConcurrencyWhile(async () => {
       const saved = await ctx.storage.get("state");
       if (saved) this.state = saved;
@@ -345,11 +410,48 @@ export class Room extends DurableObject {
 
   async fetch() {
     const { 0: client, 1: server } = new WebSocketPair();
+    if (this.ctx.getWebSockets().length >= MAX_SOCKETS) {
+      server.accept();
+      this.full(server);
+      return new Response(null, { status: 101, webSocket: client });
+    }
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ name: "Guest" });
     // Send the room right away, so the join screen can show what's playing.
     server.send(JSON.stringify({ t: "state", s: this.state, peers: this.peerList(), now: Date.now() }));
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  full(ws) {
+    try {
+      ws.send(JSON.stringify({ t: "full", max: MAX_PEOPLE }));
+      ws.close(4001, "room full");
+    } catch {}
+  }
+
+  // Sliding-window rate limit for one person and one kind of action (see ROOM_LIMITS).
+  allow(who, kind) {
+    const rules = ROOM_LIMITS[kind];
+    if (!rules) return true;
+    const now = Date.now();
+    const longest = Math.max(...rules.map((r) => r[1]));
+    const mine = this.hits.get(who) || {};
+    const times = (mine[kind] || []).filter((t) => t > now - longest);
+    for (const [max, ms] of rules) {
+      if (times.filter((t) => t > now - ms).length >= max) return false;
+    }
+    times.push(now);
+    mine[kind] = times;
+    this.hits.set(who, mine);
+    return true;
+  }
+
+  slow(ws, kind) {
+    if (!SLOW[kind]) return; // reactions are just dropped
+    const now = Date.now();
+    if (now - (this.slowTold.get(ws) || 0) < 3000) return;
+    this.slowTold.set(ws, now);
+    this.tell(ws, SLOW[kind]);
   }
 
   sendAll(obj, except) {
@@ -383,12 +485,18 @@ export class Room extends DurableObject {
     const now = Date.now();
     const att = ws.deserializeAttachment() || {};
     const who = att.name || "Guest";
+    const kind = KIND[m.t];
+    if (kind && !this.allow(att.cid || ws, kind)) return this.slow(ws, kind);
 
     switch (m.t) {
       case "hello": {
         const name = String(m.name || "").trim().slice(0, 24) || "Guest";
         // A random id the browser keeps, so a refresh is the same person, not a new one.
         const cid = /^[\w-]{8,40}$/.test(m.cid || "") ? m.cid : crypto.randomUUID();
+        if (!att.joined) {
+          const here = new Set(this.peerList().map((p) => p.cid));
+          if (!here.has(cid) && here.size >= MAX_PEOPLE) return this.full(ws);
+        }
         ws.serializeAttachment({ ...att, name, cid, joined: true });
         await this.touch();
         if (!att.joined) {
@@ -408,8 +516,7 @@ export class Room extends DurableObject {
       }
       case "chat": {
         const text = String(m.text || "").trim().slice(0, 500);
-        if (!text || now - (att.lastChat || 0) < 400) return;
-        ws.serializeAttachment({ ...att, lastChat: now });
+        if (!text) return;
         const msg = { id: crypto.randomUUID(), name: who, cid: att.cid, text, at: now };
         this.chat = [...this.chat, msg].slice(-100);
         await this.ctx.storage.put("chat", this.chat);
@@ -419,8 +526,7 @@ export class Room extends DurableObject {
       }
       case "react": {
         // Not saved: reactions only matter to whoever is here right now.
-        if (!REACTIONS.has(m.e) || now - (att.lastReact || 0) < 200) return;
-        ws.serializeAttachment({ ...att, lastReact: now });
+        if (!REACTIONS.has(m.e)) return;
         this.sendAll({ t: "react", e: m.e, name: who, cid: att.cid });
         return;
       }
@@ -562,10 +668,20 @@ export class Room extends DurableObject {
     const known = await this.ctx.storage.get(cacheKey);
     if (known) return known;
     // Prefer the official album-art upload (same song as Spotify, no video intro or skits).
-    const found = await ytSearch(this.env, q, 3, "songs");
+    const found = await ytSearch(this.env, q, 3, "songs", () => this.countMatch());
     const hit = found.find((f) => f.song) || found[0];
     if (hit) await this.ctx.storage.put(cacheKey, hit.id);
     return hit?.id || null;
+  }
+
+  // One more YouTube search for this room today; throws LimitError past MAX_MATCHES_PER_DAY.
+  async countMatch() {
+    const day = Math.floor(Date.now() / 86400000);
+    let c = (await this.ctx.storage.get("matches")) || {};
+    if (c.day !== day) c = { day, n: 0 };
+    if (c.n >= MAX_MATCHES_PER_DAY) throw new LimitError("room match limit");
+    c.n++;
+    await this.ctx.storage.put("matches", c);
   }
 
   // Match the current song (if needed) and the next one, so playback never waits long.
@@ -576,11 +692,12 @@ export class Room extends DurableObject {
       if (c && !c.id && !c.err) {
         if (this.resolving.has(c.key)) return;
         this.resolving.add(c.key);
-        let id = null, quota = false;
+        let id = null, quota = false, capped = false;
         try {
           id = await this.findVideo(c);
         } catch (e) {
           quota = e instanceof QuotaError;
+          capped = e instanceof LimitError;
         }
         this.resolving.delete(c.key);
         if (s.current?.key !== c.key) continue; // someone skipped meanwhile
@@ -589,6 +706,9 @@ export class Room extends DurableObject {
           s.startedAt = Date.now();
           s.pausedPos = 0;
           s.playing = true;
+        } else if (capped) {
+          c.err = `This room has matched ${MAX_MATCHES_PER_DAY} Spotify songs on YouTube today, the daily limit. Paste YouTube links or skip.`;
+          s.playing = false;
         } else if (quota) {
           c.err = "Today's YouTube search limit is used up, so Spotify songs can't be matched until tomorrow. Paste YouTube links or skip.";
           s.playing = false;
@@ -665,5 +785,28 @@ export class Room extends DurableObject {
         w.send(msg);
       } catch {}
     }
+  }
+}
+
+// One per visitor (keyed by IP address): counts recent requests for the limits in IP_LIMITS.
+// Only timestamps are kept, never the address itself, and they're deleted a day later.
+export class Limiter extends DurableObject {
+  async hit(rules) {
+    const now = Date.now();
+    this.data ??= (await this.ctx.storage.get("d")) || {};
+    const d = this.data;
+    for (const r of rules) d[r.k] = (d[r.k] || []).filter((t) => t > now - r.ms);
+    for (const r of rules) {
+      if (d[r.k].length >= r.max) return { ok: false, retry: Math.ceil((d[r.k][0] + r.ms - now) / 1000) };
+    }
+    for (const r of rules) d[r.k].push(now);
+    await this.ctx.storage.put("d", d);
+    await this.ctx.storage.setAlarm(now + 86400000);
+    return { ok: true };
+  }
+
+  async alarm() {
+    this.data = null;
+    await this.ctx.storage.deleteAll();
   }
 }
