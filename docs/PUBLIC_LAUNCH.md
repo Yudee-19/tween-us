@@ -1,11 +1,11 @@
 # Making Song Queue public — plan
 
 Status: **in progress** (written 2026-12-06, updated 2026-12-06). Room clean-up, abuse limits,
-host controls and moderation basics are built and committed on `main` (not deployed yet).
+host controls and moderation basics are built and **deployed** (2026-12-06, version 831c794b).
 Still open: YouTube quota increase, the Spotify decision, EU consent / youtube-nocookie,
 lawyer review. Anyone with a room link can join, and one YouTube API key serves everyone.
 
-## Done (2026-12-06, local; not deployed)
+## Done (deployed 2026-12-06)
 
 - [x] **Room clean-up.** A Durable Object alarm deletes a room (queue, history, chat, host,
   removed people, cached `yt:` matches) 30 days after the last join, message or queue change.
@@ -31,6 +31,11 @@ lawyer review. Anyone with a room link can join, and one YouTube API key serves 
   own. "Report" (Room panel, and beside other people's messages) opens an email to
   7.yudee@gmail.com with the room link and the message filled in.
 - [x] Privacy Policy updated for the host key and removed browser ids.
+- [x] **Event logs** for checking on things: one JSON line per event, `sq_event` = `room_opened`,
+  `host_lock`, `host_removed_person`, `message_deleted`, `chat_cleared`, `room_full`,
+  `person_limited`, `ip_limited`, `room_match_limit`, `youtube_quota_used_up`, `room_deleted`.
+  No IPs or chat text. See them in the Cloudflare dashboard (Workers & Pages → song-queue →
+  Observability / Logs, search `sq_event`) or live with `npx wrangler tail song-queue`.
 
 Known limits: a removed person can come back with a new browser id (another browser or
 Incognito); there's no room password; if the host loses their browser data the room has no
