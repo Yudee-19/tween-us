@@ -61,6 +61,10 @@ class UserError extends Error {}
 class QuotaError extends UserError {}
 class LimitError extends UserError {}
 
+// One line per notable event, for Cloudflare's Workers Logs (Observability) and `wrangler tail`.
+// Never logs IP addresses or chat text. Search the logs for "sq_event".
+const log = (event, data = {}) => console.log(JSON.stringify({ sq_event: event, ...data }));
+
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
@@ -121,6 +125,7 @@ async function ytApi(env, endpoint, params) {
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
     const reason = body?.error?.errors?.[0]?.reason || "";
+    if (/quota/i.test(reason)) log("youtube_quota_used_up", { endpoint });
     if (/quota/i.test(reason)) throw new QuotaError("Today's YouTube search limit is used up. It resets at midnight Pacific time.");
     if (endpoint === "playlistItems" && (reason === "playlistNotFound" || reason === "invalid" || r.status === 404)) throw new UserError("YouTube couldn't find that playlist. Is it public or unlisted?");
     throw new UserError("YouTube returned an error. Try again in a moment.");
@@ -241,6 +246,7 @@ async function loadPlaylist(env, url) {
 async function ipLimit(env, ip, what) {
   const r = await env.LIMITS.get(env.LIMITS.idFromName(ip)).hit(IP_LIMITS[what]);
   if (!r.ok) {
+    log("ip_limited", { what, retry: r.retry });
     const e = new LimitError("rate_limited");
     e.retry = r.retry;
     throw e;
@@ -387,6 +393,7 @@ export class Room extends DurableObject {
       this.chat = (await ctx.storage.get("chat")) || [];
       this.host = (await ctx.storage.get("host")) || null;
       this.bans = (await ctx.storage.get("bans")) || [];
+      this.name = (await ctx.storage.get("name")) || "";
       // Rooms made before clean-up existed have no alarm yet: give them one.
       if ((saved || this.chat.length) && !(await ctx.storage.getAlarm())) await this.touch(true);
     });
@@ -405,6 +412,7 @@ export class Room extends DurableObject {
     if (!force && now - this.touched < every) return;
     this.touched = now;
     await this.ctx.storage.setAlarm(now + this.idleMs() + every);
+    if (this.name) await this.ctx.storage.put("name", this.name); // stored only alongside real room data
   }
 
   // 30 days without activity: delete the room (queue, history, chat, cached song matches).
@@ -414,6 +422,7 @@ export class Room extends DurableObject {
       this.touched = 0;
       return this.touch(true);
     }
+    log("room_deleted", { room: (await this.ctx.storage.get("name")) || "?", reason: "30 days without activity" });
     await this.ctx.storage.deleteAll();
     this.state = { queue: [], current: null, playing: false, startedAt: 0, pausedPos: 0, history: [] };
     this.chat = [];
@@ -422,7 +431,9 @@ export class Room extends DurableObject {
     this.touched = 0;
   }
 
-  async fetch() {
+  async fetch(req) {
+    // Remember the room's name, only so the logs can say which room something happened in.
+    this.name ||= new URL(req.url).pathname.match(ROOM_WS)?.[1] || "?";
     const { 0: client, 1: server } = new WebSocketPair();
     if (this.ctx.getWebSockets().length >= MAX_SOCKETS) {
       server.accept();
@@ -437,6 +448,7 @@ export class Room extends DurableObject {
   }
 
   full(ws) {
+    log("room_full", { room: this.name });
     try {
       ws.send(JSON.stringify({ t: "full", max: MAX_PEOPLE }));
       ws.close(4001, "room full");
@@ -465,6 +477,7 @@ export class Room extends DurableObject {
     const now = Date.now();
     if (now - (this.slowTold.get(ws) || 0) < 3000) return;
     this.slowTold.set(ws, now);
+    log("person_limited", { room: this.name, what: kind });
     this.notice(ws, SLOW[kind]);
   }
 
@@ -529,6 +542,7 @@ export class Room extends DurableObject {
           this.host = { cid, key };
           await this.ctx.storage.put("host", this.host);
           isHost = true;
+          log("room_opened", { room: this.name });
         }
         ws.serializeAttachment({ ...att, name, cid, joined: true, host: isHost });
         await this.touch();
@@ -659,6 +673,7 @@ export class Room extends DurableObject {
       case "lock": {
         if (!host || !(m.what in LOCKS)) return;
         s.locks = { ...locks, [m.what]: !!m.on };
+        log("host_lock", { room: this.name, what: m.what, on: !!m.on });
         this.note(`${who} ${m.on ? "locked" : "unlocked"} ${m.what === "playback" ? "playback" : m.what === "clear" ? "clearing the queue" : "the queue order"}`);
         break;
       }
@@ -670,6 +685,7 @@ export class Room extends DurableObject {
         this.bans = [...this.bans.filter((b) => b !== m.cid), m.cid].slice(-200);
         await this.ctx.storage.put("bans", this.bans);
         for (const w of target) this.kickSocket(w);
+        log("host_removed_person", { room: this.name });
         this.note(`${who} removed ${name} from the room`);
         this.broadcast();
         return;
@@ -681,6 +697,7 @@ export class Room extends DurableObject {
         this.chat = this.chat.filter((x) => x !== msg);
         await this.ctx.storage.put("chat", this.chat);
         this.sendAll({ t: "chatDel", id: msg.id });
+        log("message_deleted", { room: this.name, by: host && msg.cid !== att.cid ? "host" : "author" });
         return;
       }
       case "clearChat": {
@@ -688,6 +705,7 @@ export class Room extends DurableObject {
         this.chat = [];
         await this.ctx.storage.put("chat", this.chat);
         this.sendAll({ t: "chatlog", msgs: [] });
+        log("chat_cleared", { room: this.name });
         this.note(`${who} cleared the chat`);
         return;
       }
@@ -783,6 +801,7 @@ export class Room extends DurableObject {
     const day = Math.floor(Date.now() / 86400000);
     let c = (await this.ctx.storage.get("matches")) || {};
     if (c.day !== day) c = { day, n: 0 };
+    if (c.n >= MAX_MATCHES_PER_DAY) log("room_match_limit", { room: this.name });
     if (c.n >= MAX_MATCHES_PER_DAY) throw new LimitError("room match limit");
     c.n++;
     await this.ctx.storage.put("matches", c);
