@@ -5,6 +5,9 @@ const VIDEO_ID = /^[\w-]{11}$/;
 const MAX_QUEUE = 500;
 const MAX_IMPORT = 200;
 const MAX_HISTORY = 20;
+// A room and everything in it is deleted after this long without activity (Privacy Policy: 30 days).
+// ROOM_IDLE_SECONDS can shorten it for local testing, e.g. `npx wrangler dev --var ROOM_IDLE_SECONDS:20`.
+const ROOM_IDLE_DAYS = 30;
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
@@ -302,11 +305,42 @@ export class Room extends DurableObject {
     this.resolving = new Set();
     this.importing = false;
     this.leaving = new Map(); // cid -> timer for a "left" note that waits in case it was just a refresh
+    this.touched = 0; // when the clean-up alarm was last pushed back
     ctx.blockConcurrencyWhile(async () => {
       const saved = await ctx.storage.get("state");
       if (saved) this.state = saved;
       this.chat = (await ctx.storage.get("chat")) || [];
+      // Rooms made before clean-up existed have no alarm yet: give them one.
+      if ((saved || this.chat.length) && !(await ctx.storage.getAlarm())) await this.touch(true);
     });
+  }
+
+  idleMs() {
+    return (Number(this.env.ROOM_IDLE_SECONDS) || ROOM_IDLE_DAYS * 86400) * 1000;
+  }
+
+  // Something happened in the room: push the clean-up back to 30 days from now.
+  // Only every few hours (so busy rooms don't write the alarm on every message), and the
+  // alarm gets that much extra, so a room is never deleted sooner than 30 days.
+  async touch(force) {
+    const now = Date.now();
+    const every = Math.min(6 * 3600 * 1000, this.idleMs() / 10);
+    if (!force && now - this.touched < every) return;
+    this.touched = now;
+    await this.ctx.storage.setAlarm(now + this.idleMs() + every);
+  }
+
+  // 30 days without activity: delete the room (queue, history, chat, cached song matches).
+  async alarm() {
+    if (this.ctx.getWebSockets().length) {
+      // Someone still has the room open: it's in use, so check again later.
+      this.touched = 0;
+      return this.touch(true);
+    }
+    await this.ctx.storage.deleteAll();
+    this.state = { queue: [], current: null, playing: false, startedAt: 0, pausedPos: 0, history: [] };
+    this.chat = [];
+    this.touched = 0;
   }
 
   async fetch() {
@@ -334,6 +368,7 @@ export class Room extends DurableObject {
 
   async save() {
     await this.ctx.storage.put("state", this.state);
+    await this.touch();
   }
 
   async webSocketMessage(ws, raw) {
@@ -355,6 +390,7 @@ export class Room extends DurableObject {
         // A random id the browser keeps, so a refresh is the same person, not a new one.
         const cid = /^[\w-]{8,40}$/.test(m.cid || "") ? m.cid : crypto.randomUUID();
         ws.serializeAttachment({ ...att, name, cid, joined: true });
+        await this.touch();
         if (!att.joined) {
           ws.send(JSON.stringify({ t: "chatlog", msgs: this.chat }));
           const back = this.leaving.has(cid);
@@ -377,6 +413,7 @@ export class Room extends DurableObject {
         const msg = { id: crypto.randomUUID(), name: who, cid: att.cid, text, at: now };
         this.chat = [...this.chat, msg].slice(-100);
         await this.ctx.storage.put("chat", this.chat);
+        await this.touch();
         this.sendAll({ t: "chat", m: msg });
         return;
       }
