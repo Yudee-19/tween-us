@@ -28,7 +28,7 @@ const KIND = {
   chat: "chat", react: "react", add: "add", import: "import",
   play: "playback", pause: "playback", seek: "playback", skip: "playback", playNow: "playback",
   remove: "edit", clear: "edit", move: "edit", moveTo: "edit", hello: "hello",
-  lock: "host", kick: "host", clearChat: "host", delMsg: "edit",
+  lock: "host", kick: "host", clearChat: "host", delMsg: "edit", report: "edit",
 };
 const SLOW = {
   chat: "You're sending messages too fast. Wait a few seconds.",
@@ -92,6 +92,13 @@ function newRoomName() {
   return ROOM_WORDS[b[0] % ROOM_WORDS.length] + "-" + tail;
 }
 
+// Rough device and browser from the user agent (for counts in the admin dashboard only).
+const deviceOf = (ua) => (/iPad|Tablet/i.test(ua) ? "tablet" : /Mobi|Android|iPhone/i.test(ua) ? "phone" : "desktop");
+const browserOf = (ua) =>
+  /Edg\//.test(ua) ? "Edge" : /OPR\/|Opera/.test(ua) ? "Opera" : /SamsungBrowser/.test(ua) ? "Samsung" :
+  /Firefox|FxiOS/.test(ua) ? "Firefox" : /Chrome|CriOS/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "Other";
+const TIMEZONE = /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/;
+
 const decode = (s) =>
   String(s ?? "")
     .replace(/&quot;/g, '"')
@@ -116,7 +123,14 @@ export default {
       if (req.headers.get("Upgrade") !== "websocket") {
         return new Response("Expected a WebSocket", { status: 426 });
       }
-      return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(req);
+      // Tell the room where the visitor is (country, from Cloudflare) and what they use, for the
+      // admin dashboard. Set here so a visitor can't fake them.
+      const h = new Headers(req.headers);
+      const ua = req.headers.get("user-agent") || "";
+      h.set("x-sq-country", String(req.cf?.country || "").slice(0, 2));
+      h.set("x-sq-device", deviceOf(ua));
+      h.set("x-sq-browser", browserOf(ua));
+      return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(new Request(req, { headers: h }));
     }
 
     if (path.startsWith("/api/")) return json({ error: "not_found" }, 404);
@@ -186,6 +200,11 @@ async function adminRoute(req, url, env, ip) {
   if (!(await isAdmin(req, env))) return json({ error: "signed_out" }, 401);
   if (url.pathname === "/api/admin/stats" && req.method === "GET") {
     const res = json(await stats(env).dashboard());
+    res.headers.set("cache-control", "no-store");
+    return res;
+  }
+  if (url.pathname === "/api/admin/joins" && req.method === "GET") {
+    const res = json({ joins: await stats(env).joinLog(url.searchParams.get("q") || "", Number(url.searchParams.get("limit")) || 200) });
     res.headers.set("cache-control", "no-store");
     return res;
   }
@@ -351,6 +370,9 @@ async function searchRoute(url, env, ip) {
     return json({ items: await ytSearch(env, q, 10, mode, () => ipLimit(env, ip, "search")), type: mode });
   } catch (e) {
     if (e instanceof LimitError) return limited(e);
+    try {
+      await stats(env).count({ search_failed: 1 });
+    } catch {}
     return json({ error: e instanceof QuotaError ? "quotaExceeded" : "youtube_error" }, 502);
   }
 }
@@ -438,7 +460,12 @@ async function lyricsRoute(url, env, ip) {
   }
 
   // LRCLIB didn't answer at all: say so (and don't cache), so the page can retry.
-  if (!answered) return json({ error: "unavailable" }, 503);
+  const lyricsCount = (k) => stats(env).count({ [k]: 1 }).catch(() => {});
+  if (!answered) {
+    await lyricsCount("lyrics_down");
+    return json({ error: "unavailable" }, 503);
+  }
+  await lyricsCount(best && bestScore >= 5 ? "lyrics_found" : "lyrics_missing");
 
   const res =
     best && bestScore >= 5
@@ -476,6 +503,7 @@ export class Room extends DurableObject {
     this.hits = new Map(); // person (cid or socket) -> { kind: [times] } for ROOM_LIMITS
     this.slowTold = new WeakMap(); // socket -> when we last said "slow down"
     this.pending = {}; // counts not yet sent to Stats
+    this.pendingSongs = [];
     this.reportT = null;
     this.closed = false; // closed by the site admin
     ctx.blockConcurrencyWhile(async () => {
@@ -537,7 +565,12 @@ export class Room extends DurableObject {
       return new Response(null, { status: 101, webSocket: client });
     }
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ name: "Guest" });
+    server.serializeAttachment({
+      name: "Guest",
+      country: req.headers.get("x-sq-country") || "",
+      device: req.headers.get("x-sq-device") || "",
+      browser: req.headers.get("x-sq-browser") || "",
+    });
     // Send the room right away, so the join screen can show what's playing.
     server.send(JSON.stringify({ t: "state", s: this.state, peers: this.peerList(), host: this.host?.cid || null, now: Date.now() }));
     return new Response(null, { status: 101, webSocket: client });
@@ -643,7 +676,8 @@ export class Room extends DurableObject {
           await this.event("room_opened");
           this.bump("rooms_opened");
         }
-        ws.serializeAttachment({ ...att, name, cid, joined: true, host: isHost });
+        const tz = typeof m.tz === "string" && m.tz.length <= 50 && TIMEZONE.test(m.tz) ? m.tz : att.tz || "";
+        ws.serializeAttachment({ ...att, name, cid, joined: true, host: isHost, tz, joinedAt: att.joinedAt || now });
         await this.touch();
         if (!att.joined) {
           ws.send(JSON.stringify({ t: "chatlog", msgs: this.chat }));
@@ -656,6 +690,11 @@ export class Room extends DurableObject {
           if (!back && !elsewhere) {
             this.note(`${name} joined`);
             this.bump("joins");
+            // 30-day join log for the admin (Privacy Policy: "Join log").
+            const a = ws.deserializeAttachment() || {};
+            try {
+              await stats(this.env).join({ room: this.name, name, country: a.country, tz: a.tz, device: a.device, browser: a.browser, host: isHost });
+            } catch {}
           }
         } else if (att.name && att.name !== name) {
           this.note(`${att.name} is now ${name}`);
@@ -697,6 +736,8 @@ export class Room extends DurableObject {
           bycid: att.cid,
         });
         this.bump("songs_added");
+        this.bump("src_" + (["search", "link", "again"].includes(m.src) ? m.src : "link"));
+        this.song("adds", s.queue[s.queue.length - 1]);
         if (!s.current) this.advance(now);
         break;
       }
@@ -771,8 +812,19 @@ export class Room extends DurableObject {
           const hostHere = this.ctx.getWebSockets().some((w) => w.deserializeAttachment()?.host);
           if (played < 20 && !(m.err && !hostHere)) return;
         }
+        if (m.err) {
+          this.bump("unplayable");
+          this.song("fails", s.current);
+        }
         this.advance(now);
         break;
+      }
+      case "report": {
+        // Someone opened a Report email (the email itself goes straight to the Grievance Officer).
+        const kind = m.kind === "message" ? "message" : "room";
+        this.bump("report_" + kind);
+        await this.event("report_clicked", { kind });
+        return;
       }
       // ---- Host only ----
       case "lock": {
@@ -870,6 +922,12 @@ export class Room extends DurableObject {
     this.pending[key] = (this.pending[key] || 0) + n;
     this.reportSoon();
   }
+  // Count a song for "Top songs" (plays, adds, can't-play) in the next report.
+  song(kind, it) {
+    if (!it || this.pendingSongs.length >= 100) return;
+    this.pendingSongs.push({ kind, id: it.id || "", title: String(it.title || "").slice(0, 200), channel: String(it.channel || "").slice(0, 100) });
+    this.reportSoon();
+  }
   reportSoon() {
     if (this.reportT || !this.name || this.gone) return;
     this.reportT = setTimeout(() => this.reportNow(), 3000);
@@ -879,23 +937,39 @@ export class Room extends DurableObject {
     clearTimeout(this.reportT);
     this.reportT = null;
     this.pending = {};
+    this.pendingSongs = [];
     this.gone = true;
   }
   async reportNow() {
     this.reportT = null;
     if (this.gone) return;
     const counts = this.pending;
+    const songs = this.pendingSongs;
     this.pending = {};
+    this.pendingSongs = [];
     const sockets = this.ctx.getWebSockets();
+    // Who's here, for the admin's room details (one entry per browser).
+    const here = new Map();
+    for (const w of sockets) {
+      const a = w.deserializeAttachment() || {};
+      if (!a.joined || !a.cid) continue;
+      const prev = here.get(a.cid);
+      here.set(a.cid, {
+        name: a.name || "Guest", host: !!a.host || !!prev?.host, since: Math.min(a.joinedAt || Date.now(), prev?.since || Infinity),
+        country: a.country || "", tz: a.tz || "", device: a.device || "", browser: a.browser || "", tabs: (prev?.tabs || 0) + 1,
+      });
+    }
     const info = {
-      people: this.peerList().length,
+      people: here.size,
       playing: this.state.current?.title || "",
       queue: this.state.queue.length,
-      hostHere: sockets.some((w) => w.deserializeAttachment()?.host),
+      hostHere: [...here.values()].some((p) => p.host),
       closed: !!this.closed,
+      list: [...here.values()],
+      recent: this.state.history.slice(0, 10).map((h) => ({ title: h.title, channel: h.channel, by: h.by })),
     };
     try {
-      await stats(this.env).room(this.name, info, counts);
+      await stats(this.env).room(this.name, info, counts, songs);
     } catch {}
   }
 
@@ -943,6 +1017,7 @@ export class Room extends DurableObject {
       if (!s.current) this.advance(Date.now());
       await this.save();
       this.bump("songs_added", take.length);
+      this.bump(source === "spotify" ? "src_spotify" : "src_youtube", take.length);
       this.importing = false; // done importing; matching songs below can run alongside a new import
       const extra = items.length > take.length ? ` (the queue only had room for ${take.length})` : "";
       this.note(`${who} added ${take.length} songs from “${name}”${extra}`);
@@ -951,6 +1026,8 @@ export class Room extends DurableObject {
       await this.resolveUpcoming();
     } catch (e) {
       this.tell(ws, e instanceof UserError ? e.message : "Couldn't import that playlist. Try again.");
+      this.bump("import_failed");
+      await this.event("import_failed", { why: e instanceof UserError ? e.message : "unexpected error" });
     } finally {
       this.importing = false;
     }
@@ -961,6 +1038,10 @@ export class Room extends DurableObject {
     const s = this.state;
     if (s.current) s.history = [s.current, ...s.history].slice(0, MAX_HISTORY);
     s.current = s.queue.shift() || null;
+    if (s.current) {
+      this.bump("played");
+      this.song("plays", s.current);
+    }
     s.playing = !!s.current;
     s.startedAt = now;
     s.pausedPos = 0;
@@ -1020,6 +1101,7 @@ export class Room extends DurableObject {
           s.playing = false;
         } else {
           this.note(`Couldn't find “${c.title}” on YouTube, so it was skipped`);
+          this.bump("match_failed");
           this.advance(Date.now());
         }
         await this.save();
@@ -1122,7 +1204,13 @@ export class Limiter extends DurableObject {
 
 // Days for the dashboard follow YouTube's quota day, which resets at midnight Pacific time.
 const quotaDay = (t = Date.now()) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
-const COUNTERS = ["rooms_opened", "joins", "songs_added", "messages", "searches", "quota_units", "limited"];
+const COUNTERS = [
+  "rooms_opened", "joins", "songs_added", "messages", "searches", "quota_units", "limited", "played",
+  "src_search", "src_link", "src_again", "src_youtube", "src_spotify",
+  "unplayable", "lyrics_found", "lyrics_missing", "lyrics_down", "search_failed", "import_failed", "match_failed",
+  "report_room", "report_message",
+];
+const JOIN_LOG_DAYS = 30;
 
 // One object for the whole site: what each room last reported, daily totals and an event feed.
 // Holds room names and numbers only; no chat, names of people or IP addresses.
@@ -1134,6 +1222,34 @@ export class Stats extends DurableObject {
       host_here INTEGER, closed INTEGER, last_active INTEGER, first_seen INTEGER)`);
     this.sql.exec("CREATE TABLE IF NOT EXISTS daily (day TEXT, key TEXT, n INTEGER, PRIMARY KEY (day, key))");
     this.sql.exec("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, type TEXT, room TEXT, detail TEXT, n INTEGER)");
+    // Added later: room details. (ALTER for the copy already deployed.)
+    const cols = new Set(this.sql.exec("PRAGMA table_info(rooms)").toArray().map((c) => c.name));
+    for (const [c, type] of [["peak", "INTEGER DEFAULT 0"], ["played", "INTEGER DEFAULT 0"], ["messages", "INTEGER DEFAULT 0"], ["people_json", "TEXT"], ["recent_json", "TEXT"]]) {
+      if (!cols.has(c)) this.sql.exec(`ALTER TABLE rooms ADD COLUMN ${c} ${type}`);
+    }
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS joins (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, room TEXT, name TEXT,
+      country TEXT, tz TEXT, device TEXT, browser TEXT, host INTEGER)`);
+    this.sql.exec("CREATE INDEX IF NOT EXISTS joins_at ON joins (at)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS songs (day TEXT, k TEXT, title TEXT, channel TEXT, plays INTEGER DEFAULT 0,
+      adds INTEGER DEFAULT 0, fails INTEGER DEFAULT 0, PRIMARY KEY (day, k))`);
+  }
+
+  // One row per person joining a room (not refreshes), kept JOIN_LOG_DAYS days.
+  join(j) {
+    const now = Date.now();
+    this.sql.exec(
+      "INSERT INTO joins (at, room, name, country, tz, device, browser, host) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      now, String(j.room || ""), String(j.name || "").slice(0, 24), String(j.country || ""), String(j.tz || ""),
+      String(j.device || ""), String(j.browser || ""), j.host ? 1 : 0
+    );
+    this.sql.exec("DELETE FROM joins WHERE at < ?", now - JOIN_LOG_DAYS * 86400000);
+  }
+
+  joinLog(q, limit) {
+    const like = "%" + String(q || "").toLowerCase().slice(0, 40) + "%";
+    return this.sql
+      .exec("SELECT * FROM joins WHERE lower(name) LIKE ? OR room LIKE ? OR country LIKE ? ORDER BY at DESC LIMIT ?", like, like, like, Math.min(500, limit || 200))
+      .toArray();
   }
 
   count(counts) {
@@ -1144,16 +1260,34 @@ export class Stats extends DurableObject {
     }
   }
 
-  room(name, info, counts) {
+  room(name, info, counts, songs) {
     if (!name) return;
     const now = Date.now();
+    counts = counts || {};
     this.sql.exec(
-      `INSERT INTO rooms (name, people, playing, queue, host_here, closed, last_active, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO rooms (name, people, playing, queue, host_here, closed, last_active, first_seen, peak, played, messages, people_json, recent_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (name) DO UPDATE SET people = excluded.people, playing = excluded.playing, queue = excluded.queue,
-       host_here = excluded.host_here, closed = excluded.closed, last_active = excluded.last_active`,
-      name, info.people | 0, String(info.playing || "").slice(0, 200), info.queue | 0, info.hostHere ? 1 : 0, info.closed ? 1 : 0, now, now
+       host_here = excluded.host_here, closed = excluded.closed, last_active = excluded.last_active,
+       peak = MAX(COALESCE(peak, 0), excluded.peak), played = COALESCE(played, 0) + excluded.played,
+       messages = COALESCE(messages, 0) + excluded.messages, people_json = excluded.people_json, recent_json = excluded.recent_json`,
+      name, info.people | 0, String(info.playing || "").slice(0, 200), info.queue | 0, info.hostHere ? 1 : 0, info.closed ? 1 : 0, now, now,
+      info.people | 0, counts.played | 0, counts.messages | 0, JSON.stringify((info.list || []).slice(0, 25)), JSON.stringify((info.recent || []).slice(0, 10))
     );
     this.count(counts);
+    // Most people listening at once today, across the site.
+    const live = this.sql.exec("SELECT COALESCE(SUM(people), 0) AS n FROM rooms WHERE people > 0 AND last_active > ?", now - 10 * 60000).one().n;
+    this.sql.exec("INSERT INTO daily (day, key, n) VALUES (?, 'peak_people', ?) ON CONFLICT (day, key) DO UPDATE SET n = MAX(n, excluded.n)", quotaDay(now), live);
+    const day = quotaDay(now);
+    for (const t of songs || []) {
+      if (!["plays", "adds", "fails"].includes(t.kind) || !t.title) continue;
+      const k = t.id || "t:" + t.title.toLowerCase();
+      this.sql.exec(
+        `INSERT INTO songs (day, k, title, channel, ${t.kind}) VALUES (?, ?, ?, ?, 1)
+         ON CONFLICT (day, k) DO UPDATE SET ${t.kind} = ${t.kind} + 1, title = excluded.title, channel = excluded.channel`,
+        day, k, t.title, t.channel || ""
+      );
+    }
   }
 
   roomGone(name) {
@@ -1181,11 +1315,31 @@ export class Stats extends DurableObject {
     for (let i = 6; i >= 0; i--) days.push(quotaDay(now - i * 86400000));
     const daily = {};
     for (const d of days) daily[d] = Object.fromEntries(COUNTERS.map((k) => [k, 0]));
+    for (const d of days) daily[d].peak_people = 0;
     for (const r of this.sql.exec("SELECT day, key, n FROM daily WHERE day >= ?", days[0])) {
       if (daily[r.day]) daily[r.day][r.key] = r.n;
     }
-    // Old daily rows aren't needed after a month.
+    // Old rows aren't needed after a month.
     this.sql.exec("DELETE FROM daily WHERE day < ?", quotaDay(now - 31 * 86400000));
+    this.sql.exec("DELETE FROM songs WHERE day < ?", quotaDay(now - 31 * 86400000));
+    this.sql.exec("DELETE FROM joins WHERE at < ?", now - JOIN_LOG_DAYS * 86400000);
+
+    // Visitors: joins grouped by country, timezone, device and browser, for today / 7 / 30 days.
+    const since = { today: now - 86400000, week: now - 7 * 86400000, month: now - 30 * 86400000 };
+    const visitors = {};
+    for (const [range, t] of Object.entries(since)) {
+      visitors[range] = { total: this.sql.exec("SELECT COUNT(*) AS n FROM joins WHERE at > ?", t).one().n };
+      for (const dim of ["country", "tz", "device", "browser"]) {
+        visitors[range][dim] = this.sql
+          .exec(`SELECT ${dim} AS v, COUNT(*) AS n FROM joins WHERE at > ? GROUP BY ${dim} ORDER BY n DESC LIMIT 12`, t)
+          .toArray();
+      }
+    }
+    const top = (col) =>
+      this.sql.exec(`SELECT title, channel, ${col} AS n FROM songs WHERE day = ? AND ${col} > 0 ORDER BY ${col} DESC LIMIT 10`, days[6]).toArray();
+    const fails7 = this.sql
+      .exec("SELECT title, channel, SUM(fails) AS n FROM songs WHERE day >= ? AND fails > 0 GROUP BY k ORDER BY n DESC LIMIT 10", days[0])
+      .toArray();
     // A room that hasn't reported for 10 minutes while "busy" probably shut down without saying so.
     const rooms = this.sql
       .exec("SELECT * FROM rooms ORDER BY (people > 0) DESC, last_active DESC LIMIT 100")
@@ -1202,6 +1356,9 @@ export class Stats extends DurableObject {
       roomCount: this.sql.exec("SELECT COUNT(*) AS n FROM rooms").one().n,
       live: { rooms: totals.rooms || 0, people: totals.people || 0 },
       events: this.sql.exec("SELECT * FROM events ORDER BY at DESC LIMIT 100").toArray(),
+      visitors,
+      songs: { played: top("plays"), added: top("adds"), cantPlay: fails7 },
+      joinLogDays: JOIN_LOG_DAYS,
     };
   }
 }

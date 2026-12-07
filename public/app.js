@@ -45,7 +45,9 @@
     hostKey = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
     store.set("sq-key", hostKey);
   }
-  const hello = () => send({ t: "hello", name: myName, cid, key: hostKey });
+  // The browser's timezone (e.g. "Asia/Kolkata") goes to the room for the admin's visitor counts.
+  const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
+  const hello = () => send({ t: "hello", name: myName, cid, key: hostKey, tz });
 
   // Avatar colours: you are always pink; everyone else gets a steady colour from their id.
   const TONES = ["#8CCFC9", "#A99BD6", "#C9A27A", "#C9C38A", "#9DB7E0", "#D99A8C"];
@@ -159,6 +161,8 @@
     return `mailto:${REPORT_TO}?subject=${encodeURIComponent(`Song Queue report: room ${room}`)}&body=${encodeURIComponent(lines.join("\n"))}`;
   }
   $("#report").href = reportHref();
+  // Count Report clicks (only that one was clicked; the email itself goes from your mail app).
+  $("#report").addEventListener("click", () => send({ t: "report", kind: "room" }));
   // Delete (host: any message, everyone: their own) and Report, next to each message.
   const msgActs = (msg, mine) =>
     `<span class="msg-acts">${mine ? "" : `<a class="ma" href="${esc(reportHref(msg))}" aria-label="Report this message">${icon("flag", 13)}</a>`}` +
@@ -201,6 +205,7 @@
   $("#chatLog").addEventListener("click", (e) => {
     const del = e.target.closest("[data-del]");
     if (del) { send({ t: "delMsg", id: del.dataset.del }); return; }
+    if (e.target.closest("a.ma")) { send({ t: "report", kind: "message" }); return; }
     // Touch screens have no hover: tap a message to show its buttons.
     const li = e.target.closest("li");
     if (li && e.target.closest(".bubble")) {
@@ -732,8 +737,9 @@
     }
     renderResults();
   }
-  function add(item) {
-    send({ t: "add", item: { id: item.id, title: item.title, channel: item.channel } });
+  // src: where the song came from (search, a pasted link, or "add again" from history).
+  function add(item, src) {
+    send({ t: "add", src, item: { id: item.id, title: item.title, channel: item.channel } });
     toast(`Added "${item.title}"`);
   }
   async function runSearch(input) {
@@ -755,7 +761,7 @@
         const r = await fetch("/api/lookup?id=" + id);
         if (r.status === 429) throw new Error(`Too many links at once. Try again in ${waitText((await r.json().catch(() => ({}))).retry)}.`);
         if (!r.ok) throw new Error("That link doesn't point to a playable YouTube video.");
-        add(await r.json());
+        add(await r.json(), "link");
         input.value = "";
         showResults("");
         return;
@@ -778,7 +784,7 @@
     }
     const it = results[Number(b.dataset.i)];
     if (!it) return;
-    add(it);
+    add(it, "search");
     it.added = true;
     renderResults();
   });
@@ -824,7 +830,7 @@
     else if (a === "top") moveLocal(key, 0);
     else if (a === "now") send({ t: "playNow", key });
     else if (a === "del") send({ t: "remove", key });
-    else if (a === "readd") { const it = S.history.find((h) => h.key === key); if (it) add(it); }
+    else if (a === "readd") { const it = S.history.find((h) => h.key === key); if (it) add(it, "again"); }
   }
   function listClick(e) {
     const b = e.target.closest("button[data-a]");

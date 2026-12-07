@@ -89,12 +89,17 @@
     $(".tile.quota").classList.toggle("warn", pct >= 80);
     $("#tOpened").textContent = nf.format(today.rooms_opened || 0);
     $("#tOpenedSub").textContent = `${nf.format(today.joins || 0)} joins today`;
+    $("#tPeak").textContent = nf.format(today.peak_people || 0);
     const t = new Date(D.now);
     $("#updated").textContent = `Updated ${t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`;
 
     renderRooms();
     renderCharts();
+    renderVisitors();
+    renderSongs();
+    renderProblems();
     renderEvents();
+    loadJoins();
   }
 
   // ---- Rooms ----
@@ -102,8 +107,9 @@
     const rows = D.rooms.map((r) => {
       const live = r.people > 0, closed = !!r.closed;
       const state = closed ? `<span class="state closed">Closed</span>` : live ? `<span class="state live">Live</span>` : "";
-      return `<tr data-room="${esc(r.name)}">
-        <td class="room"><a href="/?r=${encodeURIComponent(r.name)}" target="_blank" rel="noopener">${esc(r.name)}</a>${state}</td>
+      const open = openRoom === r.name;
+      return `<tr class="room-row${open ? " open" : ""}" data-room="${esc(r.name)}" aria-expanded="${open}">
+        <td class="room"><span class="caret" aria-hidden="true">›</span><a href="/?r=${encodeURIComponent(r.name)}" target="_blank" rel="noopener">${esc(r.name)}</a>${state}</td>
         <td class="num">${live ? r.people : "–"}</td>
         <td class="playing" title="${esc(r.playing)}">${live && r.playing ? esc(r.playing) : "<span class='no'>–</span>"}</td>
         <td class="num">${r.queue || 0}</td>
@@ -112,7 +118,7 @@
         <td class="acts">
           <button type="button" class="btn" data-act="${closed ? "reopen" : "close"}">${closed ? "Reopen" : "Close"}</button>
           <button type="button" class="btn danger-ghost" data-act="delete">Delete</button>
-        </td></tr>`;
+        </td></tr>${open ? roomDetail(r) : ""}`;
     });
     $("#roomRows").innerHTML = rows.join("");
     $("#roomsEmpty").hidden = D.rooms.length > 0;
@@ -142,7 +148,126 @@
   }
   $("#roomRows").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-act]");
-    if (b) act(b.closest("tr").dataset.room, b.dataset.act, b);
+    if (b) { act(b.closest("tr").dataset.room, b.dataset.act, b); return; }
+    if (e.target.closest("a, tr.detail")) return;
+    const row = e.target.closest("tr.room-row");
+    if (!row) return;
+    openRoom = openRoom === row.dataset.room ? null : row.dataset.room;
+    renderRooms();
+  });
+
+  // ---- Room details (click a room) ----
+  let openRoom = null;
+  const regionName = (() => { try { return new Intl.DisplayNames(["en"], { type: "region" }); } catch { return null; } })();
+  const country = (cc) => {
+    if (!/^[A-Z]{2}$/.test(cc || "") || cc === "XX") return "Unknown";
+    if (cc === "T1") return "Tor network";
+    let n = cc;
+    try { n = regionName?.of(cc) || cc; } catch {}
+    return n;
+  };
+  const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
+  const json = (s, d) => { try { return JSON.parse(s || "") ?? d; } catch { return d; } };
+  function roomDetail(r) {
+    const people = r.people > 0 ? json(r.people_json, []) : [];
+    const recent = json(r.recent_json, []);
+    const ppl = people.length
+      ? people.map((p) => `<li><span class="who">${esc(p.name)}${p.host ? `<span class="hosttag">host</span>` : ""}</span>
+          <span class="since">joined ${esc(ago(p.since))}</span>
+          <span class="meta">${esc(country(p.country))} · ${esc(p.tz || "timezone unknown")} · ${esc(cap(p.device) || "?")}, ${esc(p.browser || "?")}${p.tabs > 1 ? ` · ${p.tabs} tabs` : ""}</span></li>`).join("")
+      : `<li class="none">Nobody is in this room right now.</li>`;
+    const rec = recent.length
+      ? recent.map((h) => `<li title="${esc(h.title)}">${esc(h.title)} <span>· ${esc(h.by || h.channel || "")}</span></li>`).join("")
+      : `<li class="none">Nothing played yet.</li>`;
+    return `<tr class="detail"><td colspan="7"><div class="detail-grid">
+      <div><h3>Here now</h3><ul class="people-list">${ppl}</ul></div>
+      <div>
+        <div class="room-nums">
+          <div><span>First seen</span><b>${esc(ago(r.first_seen))}</b></div>
+          <div><span>Most people at once</span><b>${nf.format(r.peak || 0)}</b></div>
+          <div><span>Songs played</span><b>${nf.format(r.played || 0)}</b></div>
+          <div><span>Chat messages</span><b>${nf.format(r.messages || 0)}</b></div>
+        </div>
+        <h3>Recently played</h3><ul class="recent-list">${rec}</ul>
+      </div>
+    </div></td></tr>`;
+  }
+
+  // ---- Bar lists (visitors, songs) ----
+  function barList(el, rows, label = (r) => esc(r.v)) {
+    const max = Math.max(1, ...rows.map((r) => r.n));
+    el.innerHTML = rows.length
+      ? rows.map((r) => `<li><span class="lbl" title="${esc(String(r.title || r.v || ""))}">${label(r)}</span><span class="val">${nf.format(r.n)}</span><span class="bar"><span style="width:${(r.n / max) * 100}%"></span></span></li>`).join("")
+      : `<li class="none">Nothing yet.</li>`;
+  }
+  let visRange = "week";
+  function renderVisitors() {
+    const v = D.visitors?.[visRange];
+    if (!v) return;
+    $("#visTotal").textContent = `${nf.format(v.total)} joins`;
+    barList($("#visCountry"), v.country, (r) => esc(country(r.v)));
+    barList($("#visTz"), v.tz, (r) => esc(r.v || "Unknown"));
+    barList($("#visDevice"), v.device, (r) => esc(cap(r.v) || "Unknown"));
+    barList($("#visBrowser"), v.browser, (r) => esc(r.v || "Unknown"));
+  }
+  $("#visRange").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-r]");
+    if (!b) return;
+    visRange = b.dataset.r;
+    for (const c of $$("#visRange [data-r]")) c.setAttribute("aria-pressed", String(c === b));
+    if (D) renderVisitors();
+  });
+
+  const sum7 = (k) => D.days.reduce((a, d) => a + (D.daily[d]?.[k] || 0), 0);
+  const songLabel = (r) => `${esc(r.title)} <small>${esc(r.channel || "")}</small>`;
+  function renderSongs() {
+    barList($("#topPlayed"), D.songs?.played || [], songLabel);
+    barList($("#topAdded"), D.songs?.added || [], songLabel);
+    barList($("#cantPlay"), D.songs?.cantPlay || [], songLabel);
+    const src = [["Search", "src_search"], ["Pasted link", "src_link"], ["Added again", "src_again"], ["YouTube playlist", "src_youtube"], ["Spotify", "src_spotify"]]
+      .map(([v, k]) => ({ v, n: sum7(k) }));
+    barList($("#sources"), src.some((x) => x.n) ? src : []);
+  }
+
+  function renderProblems() {
+    const t = D.daily[D.today] || {};
+    const found = sum7("lyrics_found"), missing = sum7("lyrics_missing");
+    const pct = found + missing ? Math.round((found / (found + missing)) * 100) + "%" : "–";
+    const items = [
+      ["Videos that can't play here", "unplayable", "skipped automatically"],
+      ["Failed searches", "search_failed", "YouTube errors or quota"],
+      ["Failed playlist imports", "import_failed", "see the feed for why"],
+      ["Spotify songs not found", "match_failed", "skipped, no YouTube match"],
+      ["Lyrics service down", "lyrics_down", "LRCLIB didn't answer"],
+    ];
+    $("#probs").innerHTML =
+      `<div class="prob"><span class="pl">Lyrics found</span><b>${pct}</b><span class="ps">${nf.format(found)} found, ${nf.format(missing)} not found (7 days)</span></div>` +
+      items.map(([label, k, note]) => {
+        const week = sum7(k);
+        return `<div class="prob${(t[k] || 0) > 0 ? " bad" : ""}"><span class="pl">${label}</span><b>${nf.format(t[k] || 0)}</b><span class="ps">today · ${nf.format(week)} in 7 days · ${note}</span></div>`;
+      }).join("");
+  }
+
+  // ---- Join log ----
+  let joinQ = "", joinT = 0;
+  async function loadJoins() {
+    const r = await fetch("/api/admin/joins?" + new URLSearchParams({ q: joinQ, limit: "300" }), { cache: "no-store" }).catch(() => null);
+    if (!r?.ok) return;
+    const { joins } = await r.json();
+    $("#joinDays").textContent = `last ${D?.joinLogDays || 30} days`;
+    $("#joinRows").innerHTML = joins.map((j) => `<tr>
+      <td class="when" title="${esc(new Date(j.at).toLocaleString())}">${esc(clock(j.at))}</td>
+      <td>${esc(j.name)}${j.host ? `<span class="hosttag">host</span>` : ""}</td>
+      <td><a href="/?r=${encodeURIComponent(j.room)}" target="_blank" rel="noopener">${esc(j.room)}</a></td>
+      <td>${esc(country(j.country))}</td>
+      <td>${esc(j.tz || "–")}</td>
+      <td>${esc(cap(j.device) || "–")}${j.browser ? `, ${esc(j.browser)}` : ""}</td></tr>`).join("");
+    $("#joinsEmpty").hidden = joins.length > 0;
+  }
+  $("#joinFind").addEventListener("submit", (e) => e.preventDefault());
+  $("#joinQ").addEventListener("input", () => {
+    clearTimeout(joinT);
+    joinT = setTimeout(() => { joinQ = $("#joinQ").value.trim(); loadJoins(); }, 250);
   });
   // Act on any room by name or pasted link (e.g. from a report email).
   $("#byName").addEventListener("submit", (e) => {
@@ -158,14 +283,19 @@
   const MEASURES = [
     ["rooms_opened", "Rooms opened"],
     ["joins", "People joined"],
+    ["peak_people", "Peak listeners"],
     ["songs_added", "Songs added"],
+    ["played", "Songs played"],
     ["messages", "Chat messages"],
     ["searches", "YouTube searches"],
     ["limited", "Limits hit"],
+    ["reports", "Report clicks"],
   ];
+  // Some measures are sums of stored counters.
+  const val = (d, key) => (key === "reports" ? (D.daily[d]?.report_room || 0) + (D.daily[d]?.report_message || 0) : D.daily[d]?.[key] || 0);
   function miniChart(key) {
     const W = 280, H = 96, top = 6, bottom = 16, gap = 6;
-    const vals = D.days.map((d) => D.daily[d]?.[key] || 0);
+    const vals = D.days.map((d) => val(d, key));
     const max = Math.max(1, ...vals);
     const bw = (W - gap * (vals.length - 1)) / vals.length;
     let out = `<line class="base" x1="0" x2="${W}" y1="${H - bottom + 0.5}" y2="${H - bottom + 0.5}"/>`;
@@ -183,12 +313,12 @@
   }
   function renderCharts() {
     $("#charts").innerHTML = MEASURES.map(([key, label]) => {
-      const today = D.daily[D.today]?.[key] || 0;
+      const today = val(D.today, key);
       return `<div class="mini" data-k="${key}"><div class="mini-head"><span>${label}</span><b>${nf.format(today)}</b></div>${miniChart(key)}</div>`;
     }).join("");
     $("#dayTable").innerHTML =
       `<thead><tr><th>Day</th>${MEASURES.map(([, l]) => `<th class="num">${l}</th>`).join("")}<th class="num">Quota units</th></tr></thead><tbody>` +
-      [...D.days].reverse().map((d) => `<tr><td>${dayLong(d)}</td>${MEASURES.map(([k]) => `<td class="num">${nf.format(D.daily[d]?.[k] || 0)}</td>`).join("")}<td class="num">${nf.format(D.daily[d]?.quota_units || 0)}</td></tr>`).join("") +
+      [...D.days].reverse().map((d) => `<tr><td>${dayLong(d)}</td>${MEASURES.map(([k]) => `<td class="num">${nf.format(val(d, k))}</td>`).join("")}<td class="num">${nf.format(D.daily[d]?.quota_units || 0)}</td></tr>`).join("") +
       "</tbody>";
   }
   // Hover / focus tooltip for the bars.
@@ -223,6 +353,8 @@
     admin_reopened_room: ["You reopened a room", "admin"],
     admin_deleted_room: ["You deleted a room", "admin"],
     admin_login_failed: ["Wrong admin password tried", "admin"],
+    report_clicked: ["Someone opened a Report email", "mod"],
+    import_failed: ["A playlist import failed", "limit"],
   };
   const LOCKS = { playback: "playback", clear: "clearing", reorder: "queue order" };
   function detailText(type, d) {
@@ -230,6 +362,8 @@
     if (type === "person_limited") return d.what ? `on ${d.what}` : "";
     if (type === "ip_limited") return d.what ? `on ${d.what}` : "";
     if (type === "message_deleted") return d.by === "host" ? "by the host" : "by its author";
+    if (type === "report_clicked") return d.kind === "message" ? "about a message" : "about the room";
+    if (type === "import_failed") return d.why || "";
     return "";
   }
   function renderEvents() {

@@ -48,6 +48,7 @@
         <span class="ts" id="tQuotaSub"></span>
       </div>
       <div class="tile"><span class="tl">Rooms opened today</span><b id="tOpened">0</b><span class="ts" id="tOpenedSub"></span></div>
+      <div class="tile"><span class="tl">Peak listeners today</span><b id="tPeak">0</b><span class="ts" id="tPeakSub">most at the same time</span></div>
     </section>
 
     <section class="card" aria-labelledby="roomsH">
@@ -67,7 +68,7 @@
         </table>
         <p class="empty" id="roomsEmpty" hidden>No rooms yet. Rooms show up here once someone joins one.</p>
       </div>
-      <p class="foot">Close sends everyone away and stops new joins until you reopen it. Delete removes the queue, chat and everything else now. Rooms delete themselves after 30 days without activity.</p>
+      <p class="foot">Click a room for who's in it, its numbers and recent songs. Close sends everyone away and stops new joins until you reopen it. Delete removes the queue, chat and everything else now. Rooms delete themselves after 30 days without activity.</p>
     </section>
 
     <section class="card" aria-labelledby="daysH">
@@ -82,6 +83,39 @@
       </details>
     </section>
 
+    <section class="card" aria-labelledby="visH">
+      <div class="card-head">
+        <h2 id="visH">Visitors <span class="count" id="visTotal"></span></h2>
+        <div class="filters" role="group" aria-label="Time range" id="visRange">
+          <button type="button" class="chip" data-r="today" aria-pressed="false">Today</button>
+          <button type="button" class="chip" data-r="week" aria-pressed="true">7 days</button>
+          <button type="button" class="chip" data-r="month" aria-pressed="false">30 days</button>
+        </div>
+      </div>
+      <div class="lists">
+        <div class="blist"><h3>Countries</h3><ol id="visCountry"></ol></div>
+        <div class="blist"><h3>Timezones</h3><ol id="visTz"></ol></div>
+        <div class="blist"><h3>Devices</h3><ol id="visDevice"></ol></div>
+        <div class="blist"><h3>Browsers</h3><ol id="visBrowser"></ol></div>
+      </div>
+      <p class="foot">Counted per person joining a room (not per refresh). Country comes from Cloudflare, timezone from the browser.</p>
+    </section>
+
+    <section class="card" aria-labelledby="songsH">
+      <div class="card-head"><h2 id="songsH">Songs</h2><span class="hint">Today, by YouTube's quota day</span></div>
+      <div class="lists">
+        <div class="blist wide"><h3>Most played today</h3><ol id="topPlayed"></ol></div>
+        <div class="blist wide"><h3>Most added today</h3><ol id="topAdded"></ol></div>
+        <div class="blist"><h3>Where songs came from <span class="sub">7 days</span></h3><ol id="sources"></ol></div>
+        <div class="blist span3"><h3>Couldn't play here <span class="sub">7 days</span></h3><ol id="cantPlay"></ol></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="probH">
+      <div class="card-head"><h2 id="probH">Problems</h2><span class="hint">Today and the last 7 days</span></div>
+      <div class="probs" id="probs"></div>
+    </section>
+
     <section class="card" aria-labelledby="evH">
       <div class="card-head">
         <h2 id="evH">Moderation and limits</h2>
@@ -94,6 +128,23 @@
       </div>
       <ol class="events" id="events"></ol>
       <p class="empty" id="eventsEmpty" hidden>Nothing yet.</p>
+    </section>
+    <section class="card" aria-labelledby="joinH">
+      <div class="card-head">
+        <h2 id="joinH">Join log <span class="sub" id="joinDays"></span></h2>
+        <form id="joinFind" class="by-name" role="search">
+          <label for="joinQ" class="sr">Find by name, room or country code</label>
+          <input id="joinQ" placeholder="Find by name, room or country code" autocomplete="off">
+        </form>
+      </div>
+      <div class="table-wrap joins-wrap">
+        <table class="joins">
+          <thead><tr><th>When</th><th>Name</th><th>Room</th><th>Country</th><th>Timezone</th><th>Device</th></tr></thead>
+          <tbody id="joinRows"></tbody>
+        </table>
+        <p class="empty" id="joinsEmpty" hidden>No joins found.</p>
+      </div>
+      <p class="foot">Everyone who joined a room in the last 30 days (refreshes don't count). Older entries delete themselves.</p>
     </section>
   </div>
 </main>

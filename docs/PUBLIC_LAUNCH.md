@@ -44,7 +44,13 @@ lawyer review. Anyone with a room link can join, and one YouTube API key serves 
   calls, per Pacific day), rooms opened / joins / songs / messages / searches / limits hit for
   the last 7 days, and the moderation and limits feed. Close (send everyone away, refuse
   joins until reopened) or delete any room, from its row or by pasting a room link. Data
-  lives in a `Stats` Durable Object: room names and numbers only.
+  lives in a `Stats` Durable Object.
+  - Added 2026-12-07: click a room for who's in it now (name, host, joined, country, timezone,
+    device/browser), its age, peak, songs played, messages and last 10 songs; peak listeners;
+    visitors by country / timezone / device / browser (today, 7, 30 days); top played and
+    added songs, where songs came from; problems (unplayable videos, lyrics hit rate, failed
+    searches / imports, unmatched Spotify songs); Report-link clicks; and a **30-day join log**
+    (name, room, time, country, timezone, device). Privacy Policy updated for the join log.
 
 Known limits: a removed person can come back with a new browser id (another browser or
 Incognito); there's no room password; if the host loses their browser data the room has no
