@@ -23,12 +23,15 @@ const ROOM_LIMITS = {
   edit: [[30, 10000], [120, 60000]], // remove, clear, move
   hello: [[10, 60000]], // joining and name changes
   host: [[20, 10000]],
+  typing: [[8, 10000]],
+  password: [[6, 60000], [20, 600000]], // wrong guesses at a room password
 };
 const KIND = {
   chat: "chat", react: "react", add: "add", import: "import",
   play: "playback", pause: "playback", seek: "playback", skip: "playback", playNow: "playback", ended: "playback",
   remove: "edit", clear: "edit", move: "edit", moveTo: "edit", hello: "hello",
   lock: "host", kick: "host", clearChat: "host", delMsg: "edit", report: "edit",
+  makeHost: "host", cohost: "host", setPassword: "host", typing: "typing",
 };
 const SLOW = {
   chat: "You're sending messages too fast. Wait a few seconds.",
@@ -81,6 +84,11 @@ const BROWSER_UA =
 class UserError extends Error {}
 class QuotaError extends UserError {}
 class LimitError extends UserError {}
+
+async function sha256hex(text) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 // A person's public id in rooms: a short hash of their browser's private key.
 async function publicId(key) {
@@ -170,6 +178,13 @@ export default {
     // so rooms already open on the old address stay connected).
     if (isOldHost(url.hostname, env)) return movedPage(url, env);
 
+    // "Join with a code" (homepage form): the code is the room name, or a whole invite link.
+    if (path === "/join") {
+      const raw = (url.searchParams.get("code") || "").trim();
+      const m = raw.match(/[?&]r=([A-Za-z0-9-]{1,40})/);
+      const room = (m ? m[1] : raw).toLowerCase();
+      return Response.redirect(new URL(/^[a-z0-9-]{1,40}$/.test(room) ? "/?r=" + room : "/", url).toString(), 302);
+    }
     // "Open a room": make up a room name and go there.
     if (path === "/new") return Response.redirect(new URL("/?r=" + newRoomName(), url).toString(), 302);
     // The homepage lives at "/"; a room link ("/?r=name") still opens the room itself.
@@ -628,6 +643,9 @@ export class Room extends DurableObject {
     this.chat = [];
     this.host = null; // { cid, key }: whoever opened the room; key is a secret only their browser has
     this.bans = []; // browser ids the host removed
+    this.cohosts = []; // ids of people the host made co-hosts
+    this.pw = null; // { salt, hash } when the host set a room password
+    this.pwOk = []; // ids of people who got in with the password (not asked again)
     this.resolving = new Set();
     this.importing = false;
     this.leaving = new Map(); // cid -> timer for a "left" note that waits in case it was just a refresh
@@ -644,6 +662,9 @@ export class Room extends DurableObject {
       this.chat = (await ctx.storage.get("chat")) || [];
       this.host = (await ctx.storage.get("host")) || null;
       this.bans = (await ctx.storage.get("bans")) || [];
+      this.cohosts = (await ctx.storage.get("cohosts")) || [];
+      this.pw = (await ctx.storage.get("pw")) || null;
+      this.pwOk = (await ctx.storage.get("pwOk")) || [];
       this.name = (await ctx.storage.get("name")) || "";
       this.closed = (await ctx.storage.get("closed")) || false;
       // Only rooms someone has joined show in the admin dashboard (not every link opened).
@@ -686,6 +707,9 @@ export class Room extends DurableObject {
     this.chat = [];
     this.host = null;
     this.bans = [];
+    this.cohosts = [];
+    this.pw = null;
+    this.pwOk = [];
     this.touched = 0;
   }
 
@@ -706,7 +730,10 @@ export class Room extends DurableObject {
       browser: req.headers.get("x-sq-browser") || "",
     });
     // Send the room right away, so the join screen can show what's playing.
-    server.send(JSON.stringify({ t: "state", s: this.state, peers: this.peerList(), host: this.host?.cid || null, now: Date.now() }));
+    // A room with a password shows nothing (not even what's playing) until the password is given.
+    // (People let in before aren't asked again: their join decides, so only say there is one.)
+    if (this.pw) server.send(JSON.stringify({ t: "pwRoom" }));
+    else server.send(JSON.stringify({ t: "state", ...this.roles(), s: this.state, peers: this.peerList(), now: Date.now() }));
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -744,10 +771,24 @@ export class Room extends DurableObject {
     this.notice(ws, SLOW[kind]);
   }
 
+  async checkPassword(given) {
+    if (!this.pw) return true;
+    const h = await sha256hex(this.pw.salt + ":" + given.trim());
+    let d = h.length ^ this.pw.hash.length;
+    for (let i = 0; i < h.length; i++) d |= h.charCodeAt(i) ^ this.pw.hash.charCodeAt(i);
+    return d === 0;
+  }
+
+  // host, co-hosts and whether there's a password: sent with every state update.
+  roles() {
+    return { host: this.host?.cid || null, cohosts: this.cohosts, pw: !!this.pw };
+  }
+
   sendAll(obj, except) {
     const msg = JSON.stringify(obj);
     for (const w of this.ctx.getWebSockets()) {
       if (w === except) continue;
+      if (this.pw && !w.deserializeAttachment()?.joined) continue; // still at the password screen
       try {
         w.send(msg);
       } catch {}
@@ -778,7 +819,8 @@ export class Room extends DurableObject {
     const kind = KIND[m.t];
     if (kind && !this.allow(att.cid || ws, kind)) return this.slow(ws, kind);
     if (m.t !== "hello" && !att.joined) return;
-    const host = !!att.host;
+    const owner = !!att.host;
+    const host = owner || (!!att.cid && this.cohosts.includes(att.cid)); // host or co-host
     const locks = s.locks || {};
     // Host locks: others are told, nothing changes.
     const locked = (what) => {
@@ -804,13 +846,27 @@ export class Room extends DurableObject {
         }
         // The first person to join a room becomes its host. Their browser proves it with the same
         // private key (never sent to anyone else).
-        let isHost = att.joined ? !!att.host : !!key && this.host?.key === key;
+        // The host is known by id (made from the private key, so it can't be copied); rooms from
+        // before that are matched by key once and switched over.
+        let isHost = att.joined ? !!att.host : !!key && (this.host?.cid === cid || this.host?.key === key);
         if (isHost && this.host.cid !== cid) {
-          this.host = { cid, key }; // hosts from before ids were made from keys
+          this.host = { cid };
           await this.ctx.storage.put("host", this.host);
         }
+        // Room password: asked of new people only. The host, co-hosts, people already let in, and
+        // anyone in the room when it was set get straight in.
+        if (!att.joined && this.pw && !isHost && !this.cohosts.includes(cid) && !this.pwOk.includes(cid)) {
+          const given = typeof m.pw === "string" ? m.pw.slice(0, 100) : "";
+          if (!given || !(await this.checkPassword(given))) {
+            if (given && !this.allow(ws, "password")) return this.notice(ws, "Too many wrong passwords. Wait a minute.");
+            ws.send(JSON.stringify({ t: "needPassword", wrong: !!given }));
+            return;
+          }
+          this.pwOk = [...this.pwOk.filter((x) => x !== cid), cid].slice(-500);
+          await this.ctx.storage.put("pwOk", this.pwOk);
+        }
         if (!this.host && key) {
-          this.host = { cid, key };
+          this.host = { cid };
           await this.ctx.storage.put("host", this.host);
           isHost = true;
           await this.event("room_opened");
@@ -852,6 +908,9 @@ export class Room extends DurableObject {
         const text = String(m.text || "").trim().slice(0, 500);
         if (!text) return;
         const msg = { id: crypto.randomUUID(), name: who, cid: att.cid, text, at: now };
+        // A reply carries a short quote of the original, so it still makes sense if that one is deleted.
+        const orig = typeof m.replyTo === "string" ? this.chat.find((x) => x.id === m.replyTo && !x.sys) : null;
+        if (orig) msg.reply = { id: orig.id, name: orig.name, text: String(orig.text).slice(0, 120) };
         this.chat = [...this.chat, msg].slice(-100);
         await this.ctx.storage.put("chat", this.chat);
         await this.touch();
@@ -981,13 +1040,80 @@ export class Room extends DurableObject {
         this.note(`${who} ${m.on ? "locked" : "unlocked"} ${m.what === "playback" ? "playback" : m.what === "clear" ? "clearing the queue" : "the queue order"}`);
         break;
       }
+      case "makeHost": {
+        // Hand the room over. The old host becomes a co-host.
+        if (!owner || typeof m.cid !== "string" || m.cid === att.cid) return;
+        const target = this.ctx.getWebSockets().filter((w) => w.deserializeAttachment()?.joined && w.deserializeAttachment()?.cid === m.cid);
+        const name = target[0]?.deserializeAttachment()?.name;
+        if (!name) return;
+        this.host = { cid: m.cid };
+        this.cohosts = [...this.cohosts.filter((x) => x !== m.cid && x !== att.cid), att.cid].slice(-10);
+        await this.ctx.storage.put("host", this.host);
+        await this.ctx.storage.put("cohosts", this.cohosts);
+        for (const w of this.ctx.getWebSockets()) {
+          const a = w.deserializeAttachment() || {};
+          if (a.cid === m.cid || a.cid === att.cid) w.serializeAttachment({ ...a, host: a.cid === m.cid });
+        }
+        await this.event("host_handed_over");
+        this.note(`${who} made ${name} the host`);
+        this.broadcast();
+        return;
+      }
+      case "cohost": {
+        if (!owner || typeof m.cid !== "string" || m.cid === att.cid) return;
+        const target = this.ctx.getWebSockets().find((w) => w.deserializeAttachment()?.joined && w.deserializeAttachment()?.cid === m.cid);
+        const name = target?.deserializeAttachment()?.name;
+        if (!name && m.on) return; // can only add someone who's here (removing works any time)
+        const was = this.cohosts.includes(m.cid);
+        if (!!m.on === was) return;
+        if (m.on && this.cohosts.length >= 10) return this.notice(ws, "A room can have up to 10 co-hosts.");
+        this.cohosts = m.on ? [...this.cohosts, m.cid] : this.cohosts.filter((x) => x !== m.cid);
+        await this.ctx.storage.put("cohosts", this.cohosts);
+        await this.event(m.on ? "cohost_added" : "cohost_removed");
+        this.note(m.on ? `${who} made ${name} a co-host` : `${who} removed ${name || "someone"} as co-host`);
+        this.broadcast();
+        return;
+      }
+      case "setPassword": {
+        if (!owner) return;
+        const pw = typeof m.password === "string" ? m.password.trim().slice(0, 100) : "";
+        if (pw && pw.length < 3) return this.notice(ws, "Use at least 3 characters for the room password.");
+        if (pw) {
+          const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+          this.pw = { salt, hash: await sha256hex(salt + ":" + pw) };
+          // Everyone here now stays in; only new people are asked.
+          this.pwOk = [...new Set(this.peerList().map((p) => p.cid))];
+          await this.ctx.storage.put("pw", this.pw);
+          await this.ctx.storage.put("pwOk", this.pwOk);
+        } else {
+          this.pw = null;
+          this.pwOk = [];
+          await this.ctx.storage.delete("pw");
+          await this.ctx.storage.delete("pwOk");
+        }
+        await this.event(pw ? "room_password_set" : "room_password_removed");
+        this.note(pw ? `${who} set a room password` : `${who} removed the room password`);
+        this.broadcast();
+        return;
+      }
+      case "typing": {
+        // "Asha is typing…": passed on, never saved.
+        this.sendAll({ t: "typing", cid: att.cid, name: who }, ws);
+        return;
+      }
       case "kick": {
         if (!host || typeof m.cid !== "string" || m.cid === att.cid) return;
+        // Co-hosts can't remove the host or other co-hosts.
+        if (!owner && (m.cid === this.host?.cid || this.cohosts.includes(m.cid))) return;
         const target = this.ctx.getWebSockets().filter((w) => w.deserializeAttachment()?.cid === m.cid);
         const name = target[0]?.deserializeAttachment()?.name;
         if (!name) return;
         this.bans = [...this.bans.filter((b) => b !== m.cid), m.cid].slice(-200);
         await this.ctx.storage.put("bans", this.bans);
+        if (this.cohosts.includes(m.cid)) {
+          this.cohosts = this.cohosts.filter((x) => x !== m.cid);
+          await this.ctx.storage.put("cohosts", this.cohosts);
+        }
         for (const w of target) this.kickSocket(w);
         await this.event("host_removed_person");
         this.note(`${who} removed ${name} from the room`);
@@ -1054,6 +1180,9 @@ export class Room extends DurableObject {
     this.chat = [];
     this.host = null;
     this.bans = [];
+    this.cohosts = [];
+    this.pw = null;
+    this.pwOk = [];
     this.closed = false;
     this.hasData = false;
     this.touched = 0;
@@ -1360,8 +1489,9 @@ export class Room extends DurableObject {
   broadcast(leaving) {
     const sockets = this.ctx.getWebSockets().filter((w) => w !== leaving);
     const peers = this.peerList(leaving);
-    const msg = JSON.stringify({ t: "state", s: this.state, peers, host: this.host?.cid || null, now: Date.now() });
+    const msg = JSON.stringify({ t: "state", ...this.roles(), s: this.state, peers, now: Date.now() });
     for (const w of sockets) {
+      if (this.pw && !w.deserializeAttachment()?.joined) continue; // still at the password screen
       try {
         w.send(msg);
       } catch {}

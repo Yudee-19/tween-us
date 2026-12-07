@@ -51,7 +51,7 @@
   }
   // The browser's timezone (e.g. "Asia/Kolkata") goes to the room for the admin's visitor counts.
   const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
-  const hello = () => send({ t: "hello", name: myName, cid, key: hostKey, tz });
+  const hello = () => send({ t: "hello", name: myName, cid, key: hostKey, tz, ...(roomPw ? { pw: roomPw } : {}) });
 
   // Avatar colours: you are always pink; everyone else gets a steady colour from their id.
   const TONES = ["#8CCFC9", "#A99BD6", "#C9A27A", "#C9C38A", "#9DB7E0", "#D99A8C"];
@@ -63,7 +63,9 @@
   const tile = (key) => TILE[hash(key) % TILE.length];
 
   // ---- State ----
-  let S = null, peers = [], hostCid = null, offset = 0, ws = null, retry = 0;
+  let S = null, peers = [], hostCid = null, cohosts = [], roomHasPw = false, offset = 0, ws = null, retry = 0;
+  let roomPw = ""; // the room password typed on the join screen (kept for this visit only)
+  let pwNeeded = false;
   let listening = store.get("sq-listen") !== "0";
   let vol = Number(store.get("sq-vol") ?? 80);
   let player = null, playerReady = false, loadedKey = null;
@@ -99,10 +101,15 @@
       if (m.t === "chatlog") { chatMsgs = []; redrawChat(m.msgs || []); return; }
       if (m.t === "chatDel") { redrawChat(chatMsgs.filter((x) => x.id !== m.id)); return; }
       if (m.t === "chat") { addChat(m.m); return; }
+      if (m.t === "typing") { if (!isMe(m)) { typers.set(m.cid, { name: m.name, until: Date.now() + 4500 }); showTyping(); } return; }
       if (m.t === "react") { floatReaction(m.e, isMe(m) ? "you" : m.name); return; }
       if (m.t === "error") { importing = false; showResults(`<p class="msg">${esc(m.text)}</p>`); toast(m.text); return; }
       if (m.t === "you") { me = m.cid || null; render(); return; }
       if (m.t === "notice") { toast(m.text); return; }
+      if (m.t === "needPassword") { askPassword(m.wrong); return; }
+      // The room has a password. If we join on our own (name remembered), the room decides whether to ask;
+      // if we're still on the join screen, show the password box next to the name.
+      if (m.t === "pwRoom") { if (!joined) askPassword(false); return; }
       if (m.t === "kicked") { blocked("You were removed from this room", "The host removed you from this room. You can open a room of your own."); return; }
       if (m.t === "closed") { blocked("This room is closed", "The site admin closed this room. You can open a room of your own."); return; }
       if (m.t === "deleted") { blocked("This room was deleted", "The site admin deleted this room and everything in it. You can open a room of your own."); return; }
@@ -113,6 +120,9 @@
       S = m.s;
       peers = (m.peers || []).map((p) => (typeof p === "string" ? { name: p } : p));
       hostCid = m.host || null;
+      cohosts = Array.isArray(m.cohosts) ? m.cohosts : [];
+      roomHasPw = !!m.pw;
+      if (pwNeeded) { pwNeeded = false; closePasswordGate(); }
       render();
       sync();
     };
@@ -170,7 +180,8 @@
   $("#report").addEventListener("click", () => send({ t: "report", kind: "room" }));
   // Delete (host: any message, everyone: their own) and Report, next to each message.
   const msgActs = (msg, mine) =>
-    `<span class="msg-acts">${mine ? "" : `<a class="ma" href="${esc(reportHref(msg))}" aria-label="Report this message">${icon("flag", 13)}</a>`}` +
+    `<span class="msg-acts"><button type="button" class="ma" data-reply="${esc(msg.id)}" aria-label="Reply to this message">${icon("reply", 13)}</button>` +
+    `${mine ? "" : `<a class="ma" href="${esc(reportHref(msg))}" aria-label="Report this message">${icon("flag", 13)}</a>`}` +
     `<button type="button" class="ma del${mine ? " own" : ""}" data-del="${esc(msg.id)}" aria-label="Delete this message">${icon("x", 13)}</button></span>`;
   function addChat(msg, fromLog) {
     if (!msg) return;
@@ -187,13 +198,24 @@
       const who = msg.cid || msg.name;
       const grouped = lastChat && lastChat.who === who && msg.at - lastChat.at < 3 * 60 * 1000;
       lastChat = { who, at: msg.at };
+      if (msg.id) li.dataset.id = msg.id;
+      const quote = msg.reply
+        ? `<button type="button" class="quote" data-jump="${esc(msg.reply.id)}"><b>${esc(msg.reply.name)}</b><span>${esc(msg.reply.text)}</span></button>`
+        : "";
       if (isMe(msg)) {
-        li.innerHTML = `<div class="mine-wrap">${grouped ? "" : `<span class="meta-line">${esc(clock(msg.at))}</span>`}<span class="brow">${msg.id ? msgActs(msg, true) : ""}<span class="bubble">${esc(msg.text)}</span></span></div>`;
+        li.innerHTML = `<div class="mine-wrap">${grouped && !quote ? "" : `<span class="meta-line">${esc(clock(msg.at))}</span>`}${quote}<span class="brow">${msg.id ? msgActs(msg, true) : ""}<span class="bubble">${withMentions(msg.text)}</span></span></div>`;
       } else {
-        li.innerHTML = `<div class="other-wrap">${av(msg, grouped ? "ghost" : "")}<div class="other-col">${
-          grouped ? "" : `<span class="meta-line">${esc(msg.name)} · ${esc(clock(msg.at))}</span>`
-        }<span class="brow"><span class="bubble">${esc(msg.text)}</span>${msg.id ? msgActs(msg, false) : ""}</span></div></div>`;
-        if (!fromLog) chime();
+        const forMe = mentionsMe(msg.text) || (msg.reply && chatMsgs.some((x) => x.id === msg.reply.id && isMe(x)));
+        if (forMe) li.classList.add("mentioned");
+        li.innerHTML = `<div class="other-wrap">${av(msg, grouped && !quote ? "ghost" : "")}<div class="other-col">${
+          grouped && !quote ? "" : `<span class="meta-line">${esc(msg.name)} · ${esc(clock(msg.at))}</span>`
+        }${quote}<span class="brow"><span class="bubble">${withMentions(msg.text)}</span>${msg.id ? msgActs(msg, false) : ""}</span></div></div>`;
+        typers.delete(msg.cid);
+        showTyping();
+        if (!fromLog && forMe) {
+          mentionChime();
+          if (!visible($(".chat"))) toast(msg.reply ? `${msg.name} replied to you` : `${msg.name} mentioned you`);
+        } else if (!fromLog) chime();
         if (!fromLog && !visible($(".chat"))) {
           unread++;
           const b = $("#unread");
@@ -210,6 +232,16 @@
   $("#chatLog").addEventListener("click", (e) => {
     const del = e.target.closest("[data-del]");
     if (del) { send({ t: "delMsg", id: del.dataset.del }); return; }
+    const rep = e.target.closest("[data-reply]");
+    if (rep) { startReply(rep.dataset.reply); return; }
+    const jump = e.target.closest("[data-jump]");
+    if (jump) {
+      const li = $("#chatLog").querySelector(`li[data-id="${CSS.escape(jump.dataset.jump)}"]`);
+      if (!li) { toast("That message is no longer in the chat."); return; }
+      li.scrollIntoView({ block: "center", behavior: "smooth" });
+      li.classList.remove("flash"); void li.offsetWidth; li.classList.add("flash");
+      return;
+    }
     if (e.target.closest("a.ma")) { send({ t: "report", kind: "message" }); return; }
     // Touch screens have no hover: tap a message to show its buttons.
     const li = e.target.closest("li");
@@ -225,9 +257,101 @@
     const text = inp.value.trim();
     if (!text) return;
     if (!ws || ws.readyState !== 1) { toast("Not connected. Trying again…"); return; }
-    send({ t: "chat", text });
+    send({ t: "chat", text, ...(replyTo ? { replyTo } : {}) });
     inp.value = "";
+    cancelReply();
+    closeMentions();
+    lastTypingSent = 0;
   });
+
+  // ---- Replies ----
+  let replyTo = null;
+  function startReply(id) {
+    const m = chatMsgs.find((x) => x.id === id);
+    if (!m) return;
+    replyTo = id;
+    $("#replyName").textContent = isMe(m) ? "yourself" : m.name;
+    $("#replyText").textContent = ": " + m.text.slice(0, 80);
+    $("#replyBar").hidden = false;
+    if (isNarrow()) setTab("chat");
+    $("#chatIn").focus();
+  }
+  function cancelReply() { replyTo = null; $("#replyBar").hidden = true; }
+  $("#replyX").addEventListener("click", () => { cancelReply(); $("#chatIn").focus(); });
+
+  // ---- @mentions ----
+  const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Everyone's names, longest first (so "Mia Rose" wins over "Mia").
+  const mentionNames = () => [...new Set([...peers.map((p) => p.name), myName].filter(Boolean))].sort((a, b) => b.length - a.length);
+  const mentionRe = (name) => new RegExp(`@${reEsc(name)}(?![\\p{L}\\p{N}_])`, "iu");
+  const mentionsMe = (text) => !!myName && mentionRe(myName).test(text);
+  function withMentions(text) {
+    let html = esc(text);
+    for (const n of mentionNames()) {
+      const re = new RegExp(`@${reEsc(esc(n))}(?![\\p{L}\\p{N}_])`, "giu");
+      html = html.replace(re, (m) => `<span class="mention${n.toLowerCase() === myName.toLowerCase() ? " me" : ""}">${m}</span>`);
+    }
+    return html;
+  }
+  let mentionPick = 0, mentionList = [];
+  function mentionToken() {
+    const inp = $("#chatIn"), upto = inp.value.slice(0, inp.selectionStart);
+    const m = upto.match(/(?:^|\s)@([^\s@]{0,24})$/);
+    return m ? { q: m[1].toLowerCase(), start: upto.length - m[1].length - 1 } : null;
+  }
+  function showMentions() {
+    const t = mentionToken();
+    const others = peers.filter((p) => !isMe(p));
+    mentionList = t ? others.filter((p) => p.name.toLowerCase().includes(t.q)).sort((a, b) => a.name.toLowerCase().indexOf(t.q) - b.name.toLowerCase().indexOf(t.q)).slice(0, 5) : [];
+    if (!mentionList.length) { closeMentions(); return; }
+    mentionPick = Math.min(mentionPick, mentionList.length - 1);
+    $("#mentionBox").innerHTML = mentionList.map((p, i) => `<li role="option" data-i="${i}" aria-selected="${i === mentionPick}">${av(p)}${esc(p.name)}</li>`).join("");
+    $("#mentionBox").hidden = false;
+  }
+  function closeMentions() { $("#mentionBox").hidden = true; mentionList = []; mentionPick = 0; }
+  function pickMention(i) {
+    const p = mentionList[i], t = mentionToken();
+    if (!p || !t) return;
+    const inp = $("#chatIn"), v = inp.value, end = inp.selectionStart;
+    inp.value = v.slice(0, t.start) + "@" + p.name + " " + v.slice(end);
+    const at = t.start + p.name.length + 2;
+    inp.setSelectionRange(at, at);
+    closeMentions();
+    inp.focus();
+  }
+  $("#mentionBox").addEventListener("pointerdown", (e) => { const li = e.target.closest("li[data-i]"); if (li) { e.preventDefault(); pickMention(Number(li.dataset.i)); } });
+  $("#chatIn").addEventListener("keydown", (e) => {
+    if ($("#mentionBox").hidden) { if (e.key === "Escape" && replyTo) cancelReply(); return; }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      mentionPick = (mentionPick + (e.key === "ArrowDown" ? 1 : -1) + mentionList.length) % mentionList.length;
+      showMentions();
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      pickMention(mentionPick);
+    } else if (e.key === "Escape") { e.stopPropagation(); closeMentions(); }
+  });
+  $("#chatIn").addEventListener("blur", () => setTimeout(closeMentions, 150));
+
+  // ---- "Asha is typing…" ----
+  const typers = new Map(); // id -> { name, until }
+  let lastTypingSent = 0;
+  $("#chatIn").addEventListener("input", () => {
+    showMentions();
+    const now = Date.now();
+    if ($("#chatIn").value.trim() && now - lastTypingSent > 3000) { lastTypingSent = now; send({ t: "typing" }); }
+  });
+  function showTyping() {
+    const now = Date.now();
+    for (const [k, v] of typers) if (v.until < now) typers.delete(k);
+    const names = [...typers.values()].map((v) => v.name);
+    const line = $("#typingLine");
+    line.hidden = !names.length;
+    if (!names.length) return;
+    const who = names.length === 1 ? `${names[0]} is` : names.length === 2 ? `${names[0]} and ${names[1]} are` : `${names.length} people are`;
+    line.innerHTML = `<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>${esc(who)} typing…`;
+  }
+  setInterval(showTyping, 1000);
 
   // ---- Chat sound: a soft two-note pop for messages from other people ----
   // Made with Web Audio (no sound file). Browsers only allow sound after the first
@@ -267,6 +391,24 @@
     bell.classList.remove("ding");
     void bell.offsetWidth;
     bell.classList.add("ding");
+  }
+  // Mentions and replies to you: three rising notes (still follows the message-sound switch).
+  function mentionChime() {
+    if (!chatSound || !actx || actx.state !== "running") return;
+    const t = actx.currentTime, out = actx.createGain();
+    out.gain.value = 0.2;
+    out.connect(actx.destination);
+    [[784, 0], [988, 0.09], [1319, 0.18]].forEach(([freq, at]) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = "sine";
+      o.frequency.setValueAtTime(freq, t + at);
+      g.gain.setValueAtTime(0.0001, t + at);
+      g.gain.exponentialRampToValueAtTime(1, t + at + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.26);
+      o.connect(g).connect(out);
+      o.start(t + at);
+      o.stop(t + at + 0.3);
+    });
   }
   function showBell() {
     const b = $("#chatBell");
@@ -609,14 +751,14 @@
     $("#listening").textContent = listeningTxt;
     $("#mListening").textContent = ` · ${listeningTxt}`;
     $("#peopleBtn").setAttribute("aria-label", `${ps.map((p) => p.name).join(", ") || "Nobody"} in this room. Change your name`);
-    const host = amHost();
     $("#peers").innerHTML = ps
       .map((p) => {
         const isHost = p.cid && p.cid === hostCid;
-        const kick = host && !isMe(p) && p.cid
-          ? `<button type="button" class="kick${kickArmed === p.cid ? " armed" : ""}" data-cid="${esc(p.cid)}" aria-label="Remove ${esc(p.name)} from the room">${kickArmed === p.cid ? "Remove?" : icon("x", 12)}</button>`
+        const isCo = p.cid && cohosts.includes(p.cid);
+        const menu = canManage(p)
+          ? `<button type="button" class="kick" data-cid="${esc(p.cid)}" aria-haspopup="menu" aria-label="Options for ${esc(p.name)}">${icon("more", 14)}</button>`
           : "";
-        return `<li class="${isMe(p) ? "me" : ""}${kick ? " has-kick" : ""}">${av(p)}${esc(p.name)}${isMe(p) ? ` <span class="you">you</span>` : ""}${isHost ? ` <span class="hosttag">host</span>` : ""}${kick}</li>`;
+        return `<li class="${isMe(p) ? "me" : ""}${menu ? " has-kick" : ""}">${av(p)}${esc(p.name)}${isMe(p) ? ` <span class="you">you</span>` : ""}${isHost ? ` <span class="hosttag">host</span>` : isCo ? ` <span class="cohosttag">co-host</span>` : ""}${menu}</li>`;
       })
       .join("");
     renderHost();
@@ -647,10 +789,17 @@
       b.setAttribute("aria-disabled", String(!host));
     }
     $("#setHostOnly").hidden = !host;
-    $("#setRole").textContent = host ? "You're the host" : hostName ? `Host: ${hostName}` : "";
+    $("#setRole").textContent = amOwner() ? "You're the host" : amCohost() ? "You're a co-host" : hostName ? `Host: ${hostName}` : "";
     $("#setSub").textContent = host
-      ? "Switch a lock on and only you can do that."
-      : hostName ? `Only ${hostName} can change these.` : "Only the room's host can change these.";
+      ? "Switch a lock on and only the host and co-hosts can do that."
+      : hostName ? `Only ${hostName} (and co-hosts) can change these.` : "Only the room's host can change these.";
+    // Password: the host sets it; everyone sees whether there is one.
+    $("#setPw").hidden = !amOwner();
+    $("#pwState").textContent = roomHasPw ? "On: new people need the password to join. People already here stay in." : "Off: anyone with the link can join.";
+    $("#pwSave").textContent = roomHasPw ? "Change" : "Set";
+    $("#pwRemove").hidden = !roomHasPw;
+    $("#pwNote").hidden = amOwner() || !roomHasPw;
+    $("#pwNote").innerHTML = `${icon("lock", 13)}This room has a password`;
     // A dot on the gear while anything is locked.
     $("#setDot").hidden = !Object.values(locks).some(Boolean);
     // Show what's locked right on the controls, too.
@@ -674,6 +823,8 @@
       send({ t: "lock", what: b.dataset.lock, on: b.getAttribute("aria-checked") !== "true" });
       return;
     }
+    if (b.id === "pwSave" && amOwner()) { savePassword(); return; }
+    if (b.id === "pwRemove" && amOwner()) { send({ t: "setPassword", password: "" }); toast("Room password removed"); return; }
     if (b.id === "clearChat" && amHost()) {
       // Two taps, like clearing the queue.
       if (Date.now() - chatClearArmed < 3000) { send({ t: "clearChat" }); chatClearArmed = 0; b.textContent = "Clear chat for everyone"; return; }
@@ -682,15 +833,67 @@
       setTimeout(() => { b.textContent = "Clear chat for everyone"; }, 3000);
     }
   });
+  function savePassword() {
+    const v = $("#pwIn").value.trim();
+    if (v.length < 3) { toast("Use at least 3 characters for the room password."); $("#pwIn").focus(); return; }
+    send({ t: "setPassword", password: v });
+    $("#pwIn").value = "";
+    toast(roomHasPw ? "Room password changed" : "Room password set. Share it with the people you invite.");
+  }
+  $("#pwIn").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); savePassword(); } });
+
+  // ---- A person's menu (host and co-hosts): co-host, host, remove ----
+  // The host can manage anyone; a co-host can only remove people who aren't the host or a co-host.
+  function canManage(p) {
+    if (!p.cid || isMe(p) || !amHost()) return false;
+    if (amOwner()) return true;
+    return p.cid !== hostCid && !cohosts.includes(p.cid);
+  }
+  let menuPeer = null;
+  function openPeerMenu(btn, p) {
+    const m = $("#peerMenu");
+    menuPeer = p;
+    kickArmed = null;
+    const co = cohosts.includes(p.cid);
+    $("#peerMenuName").textContent = p.name;
+    m.querySelector('[data-p="cohost-on"]').hidden = !amOwner() || co;
+    m.querySelector('[data-p="cohost-off"]').hidden = !amOwner() || !co;
+    m.querySelector('[data-p="host"]').hidden = !amOwner();
+    m.querySelector('[data-p="host"]').textContent = "Make host";
+    m.querySelector('[data-p="kick"]').textContent = "Remove from room";
+    m.hidden = false;
+    const z = zoom(), r = btn.getBoundingClientRect();
+    const mh = m.offsetHeight * z, mw = m.offsetWidth * z;
+    m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) / z + "px";
+    m.style.top = (r.bottom + mh + 8 > innerHeight ? r.top - mh - 4 : r.bottom + 4) / z + "px";
+    m.querySelector("button:not([hidden])").focus();
+  }
+  function closePeerMenu() { $("#peerMenu").hidden = true; menuPeer = null; }
   $("#peers").addEventListener("click", (e) => {
     const b = e.target.closest("button.kick");
-    if (!b || !amHost()) return;
-    const who = b.dataset.cid;
-    if (kickArmed === who && Date.now() - kickT < 3000) { send({ t: "kick", cid: who }); kickArmed = null; return; }
-    kickArmed = who;
-    kickT = Date.now();
-    render();
-    setTimeout(() => { if (kickArmed === who && Date.now() - kickT >= 2900) { kickArmed = null; render(); } }, 3000);
+    if (!b) return;
+    const p = peers.find((x) => x.cid === b.dataset.cid);
+    if (p && canManage(p)) { e.stopPropagation(); openPeerMenu(b, p); }
+  });
+  $("#peerMenu").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-p]");
+    if (!b || !menuPeer) return;
+    const p = menuPeer, a = b.dataset.p;
+    // Big changes take a second tap.
+    if (a === "host" || a === "kick") {
+      if (kickArmed !== a + p.cid || Date.now() - kickT > 3000) {
+        kickArmed = a + p.cid;
+        kickT = Date.now();
+        b.textContent = a === "host" ? `Tap again: ${p.name} becomes host` : `Tap again to remove ${p.name}`;
+        return;
+      }
+    }
+    if (a === "cohost-on") send({ t: "cohost", cid: p.cid, on: true });
+    if (a === "cohost-off") send({ t: "cohost", cid: p.cid, on: false });
+    if (a === "host") send({ t: "makeHost", cid: p.cid });
+    if (a === "kick") send({ t: "kick", cid: p.cid });
+    kickArmed = null;
+    closePeerMenu();
   });
 
   // ---- Search / add ----
@@ -801,7 +1004,7 @@
     if (e.key === "/" && !typing && !isNarrow()) { e.preventDefault(); $("#q").focus(); }
     if (e.key === "Escape") {
       if ($("#setMenu").classList.contains("open")) { toggleSettings(false); $("#setBtn").focus(); }
-      showResults(""); closeMenu(); toggleReacts(false);
+      showResults(""); closeMenu(); toggleReacts(false); closePeerMenu();
     }
   });
   document.addEventListener("click", (e) => {
@@ -810,10 +1013,14 @@
     if (!e.target.closest("#rowMenu, .qmore")) closeMenu();
     if (!e.target.closest("#reacts, #reactToggle")) toggleReacts(false);
     if (!e.target.closest(".set-wrap")) toggleSettings(false);
+    if (!e.target.closest("#peerMenu, #peers .kick")) closePeerMenu();
   });
 
   // ---- Host locks ----
-  const amHost = () => !!hostCid && hostCid === myId();
+  const amOwner = () => !!hostCid && hostCid === myId();
+  const amCohost = () => cohosts.includes(myId());
+  // Host or co-host: can lock things, remove people and manage the chat. Only the host manages roles and the password.
+  const amHost = () => amOwner() || amCohost();
   const LOCK_MSG = {
     playback: "The host has locked playback, so only they can skip, seek or pause.",
     clear: "The host has locked clearing the queue.",
@@ -983,7 +1190,7 @@
   async function copyInvite() {
     try {
       await navigator.clipboard.writeText(location.href);
-      toast("Invite link copied. Send it to your friend.");
+      toast(`Invite link copied. Room code: ${room.toUpperCase()}`);
     } catch {
       toast(location.href);
     }
@@ -1004,8 +1211,37 @@
     render();
   }
   $("#name").value = myName;
+  // The room has a password: ask for it on the join screen (also when your name is remembered).
+  function askPassword(wrong) {
+    pwNeeded = true;
+    const g = $("#gate");
+    g.classList.remove("rename");
+    g.classList.add("needpw");
+    $("#gateTitle").textContent = "This room has a password";
+    $("#gateText").textContent = "Ask the person who invited you for it.";
+    $("#gatePw").hidden = false;
+    $("#gatePwMsg").textContent = wrong ? "That password isn't right. Try again." : "";
+    $("#gateBtn").textContent = "Join the room";
+    g.hidden = false;
+    const pw = $("#roomPw");
+    if (wrong) pw.select();
+    (myName ? pw : $("#name")).focus();
+  }
+  function closePasswordGate() {
+    const g = $("#gate");
+    if (!g.classList.contains("needpw")) return;
+    g.classList.remove("needpw");
+    $("#gatePw").hidden = true;
+    $("#roomPw").value = "";
+    $("#gateTitle").textContent = "You're invited to the queue";
+    g.hidden = true;
+  }
   $("#gateForm").addEventListener("submit", (e) => {
     e.preventDefault();
+    if (pwNeeded) {
+      roomPw = $("#roomPw").value;
+      if (!roomPw.trim()) { $("#gatePwMsg").textContent = "Type the room password."; $("#roomPw").focus(); return; }
+    }
     myName = $("#name").value.trim().slice(0, 24) || "Guest";
     store.set("sq-name", myName);
     soundLocked = false;

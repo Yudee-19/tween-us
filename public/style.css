@@ -300,6 +300,23 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; user-select: none 
 @media (hover: hover) and (pointer: fine) { .set-action:hover { background: var(--hover) } }
 .set-action:active { background: var(--line) }
 .set-tip { margin: 4px 10px 6px; color: var(--dim); font-size: 12px }
+.set-pw { margin-top: 6px; padding: 10px 10px 2px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px }
+.set-pw-label { font-size: 14px; font-weight: 600 }
+.set-pw-row { display: flex; gap: 6px }
+.set-pw-row input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--field); font-size: 14px; outline: none }
+.set-pw-row input:focus { border-color: rgba(226, 149, 176, .6) }
+.set-mini { height: 38px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--pink); color: var(--pink-ink); font-weight: 700; font-size: 14px; transition: transform .12s var(--ease), background-color .15s ease }
+.set-mini:active { transform: scale(.96) }
+@media (hover: hover) and (pointer: fine) { .set-mini:hover { background: var(--pink-2) } }
+.set-pw .set-tip { margin: 0 0 4px }
+.set-pw .set-action { margin: 0 -10px; width: calc(100% + 20px) }
+.pw-note { margin: 6px 10px 4px; display: flex; align-items: center; gap: 6px; color: var(--soft) }
+.gate-pw { display: flex; flex-direction: column; gap: 10px }
+.gate-pw-msg { margin: 0; min-height: 0; color: var(--pink-2); font-size: 14px }
+.gate-pw-msg:empty { display: none }
+.gate.needpw .gate-now, .gate.needpw .gate-note { display: none }
+.menu .menu-title { margin: 4px 14px 6px; color: var(--dim); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.peers .cohosttag { height: 18px; padding: 0 7px; display: inline-grid; place-items: center; border-radius: 999px; background: rgba(140, 207, 201, .14); color: #B9E3DF; font-size: 11px; font-weight: 700 }
 
 /* Locked for you: dimmed, but still clickable so it can say why */
 .play.locked, .skip.locked, #clearBtn.locked { opacity: .45 }
@@ -335,6 +352,35 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; user-select: none 
 .ma.del:not(.own) { display: none }
 body.is-host .ma.del { display: grid }
 a.ibtn { text-decoration: none }
+/* Replies, mentions, typing */
+.compose-extras { position: relative; flex: none }
+.typing { margin: 0; padding: 6px 16px 0; color: var(--dim); font-size: 12.5px; display: flex; align-items: center; gap: 6px }
+.typing .dots { display: inline-flex; gap: 3px }
+.typing .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--dim); animation: tdot 1.2s ease-in-out infinite }
+.typing .dots i:nth-child(2) { animation-delay: .15s } .typing .dots i:nth-child(3) { animation-delay: .3s }
+@keyframes tdot { 0%, 60%, 100% { opacity: .3; transform: none } 30% { opacity: 1; transform: translateY(-2px) } }
+.reply-bar { margin: 8px 12px 0; padding: 8px 8px 8px 12px; display: flex; align-items: center; gap: 8px; border-radius: 12px; background: var(--raise); border: 1px solid var(--line); color: var(--mute); font-size: 13px }
+.reply-bar svg { flex: none; color: var(--pink-2) }
+.reply-what { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.reply-what b { color: var(--text); font-weight: 600 }
+.reply-what span { color: var(--dim) }
+.reply-bar button { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--mute) }
+@media (hover: hover) and (pointer: fine) { .reply-bar button:hover { background: var(--line); color: var(--text) } }
+.mention-box { position: absolute; left: 12px; right: 12px; bottom: calc(100% - 4px); z-index: 20; margin: 0; padding: 6px; list-style: none; border-radius: 14px; background: var(--raise); border: 1px solid var(--line);
+  box-shadow: 0 18px 40px -12px rgba(0,0,0,.8); display: flex; flex-direction: column; gap: 2px; transform-origin: bottom left }
+.mention-box li { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer }
+.mention-box li[aria-selected=true] { background: var(--line) }
+.mention-box .av { width: 24px; height: 24px; font-size: 11px; box-shadow: none }
+.quote { display: flex; flex-direction: column; gap: 1px; max-width: 100%; margin-bottom: 3px; padding: 6px 10px; border: 0; border-left: 0; border-radius: 12px; background: rgba(255,255,255,.04); color: var(--mute); font-size: 12.5px; text-align: left;
+  box-shadow: inset 2px 0 0 var(--pink-2) }
+.quote b { color: var(--text-2); font-weight: 600 }
+.quote span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.mine-wrap .quote { align-self: flex-end }
+.mention { color: var(--pink-2); font-weight: 600 }
+.mention.me { padding: 0 4px; border-radius: 6px; background: rgba(226, 149, 176, .2); color: var(--pink-2) }
+.chat-log li.mentioned .other-wrap .bubble { box-shadow: inset 0 0 0 1px rgba(226, 149, 176, .55) }
+.chat-log li.flash .bubble { animation: flash 1.2s ease }
+@keyframes flash { 0%, 40% { background: rgba(226, 149, 176, .28) } }
 .chat-form { flex: none; display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--card-line) }
 .chat-form input { flex: 1; min-width: 0; height: 44px; padding: 0 16px; border-radius: 14px; border: 1px solid var(--line); background: #1D1B20; font-size: 15px; outline: none }
 .chat-form input:focus { border-color: rgba(226, 149, 176, .6) }

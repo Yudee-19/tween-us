@@ -220,3 +220,29 @@
     }, 2400);
   }
 })();
+
+// "Join with a code": a room's code is its name (any letter case), or paste a whole invite link.
+(function () {
+  const roomOf = (raw) => {
+    const v = String(raw || "").trim();
+    const m = v.match(/[?&]r=([A-Za-z0-9-]{1,40})/);
+    const name = (m ? m[1] : v.replace(/^#/, "")).toLowerCase();
+    return /^[a-z0-9-]{1,40}$/.test(name) ? name : "";
+  };
+  for (const f of document.querySelectorAll("form.join-code")) {
+    const input = f.querySelector("input"), msg = f.nextElementSibling;
+    f.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const room = roomOf(input.value);
+      if (!room) {
+        msg.textContent = input.value.trim() ? "That doesn't look like a room code. It's like tidal-l9xei, or paste the whole link." : "Type the room code you were given.";
+        input.focus();
+        return;
+      }
+      location.href = "/?r=" + encodeURIComponent(room);
+    });
+    input.addEventListener("input", () => { msg.textContent = ""; });
+    input.addEventListener("focus", () => { input.style.borderColor = "rgba(226,149,176,.6)"; });
+    input.addEventListener("blur", () => { input.style.borderColor = "#38353E"; });
+  }
+})();

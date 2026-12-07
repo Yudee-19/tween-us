@@ -64,8 +64,14 @@ lawyer review. Anyone with a room link can join, and one YouTube API key serves 
   seek capped; "ended" rate-limited; playlist import stops after 10 pages; rooms nobody joined
   stay out of the admin list; security headers (CSP, no framing, nosniff) on every page.
 
+- [x] **Room features** (2026-12-08): join with a code (homepage box and `/join?code=`; the
+  code is the room name), room password set by the host (stored as a salted hash; new people
+  only; nothing from the room is sent before it's entered), hand over host and co-hosts (up to
+  10; co-hosts lock, remove people and manage chat; only the host manages roles and the
+  password), and chat replies, @mentions and "typing…".
+
 Known limits: a removed person can come back with a new browser id (another browser or
-Incognito); there's no room password; if the host loses their browser data the room has no
+Incognito); the room password is new (2026-12-08); if the host loses their browser data the room has no
 host (locks stay as they were).
 
 The core (rooms, sync, chat, imports) already scales: every room is its own Durable Object.
