@@ -121,6 +121,9 @@
             <button type="button" class="set-row" role="switch" data-lock="reorder" aria-checked="false">
               <span class="set-text"><b>Lock the queue order</b><span>Only the host can move or remove other people's songs</span></span><span class="switch" aria-hidden="true"><span></span></span>
             </button>
+            <button type="button" id="roomCursorsBtn" class="set-row" role="switch" aria-checked="true">
+              <span class="set-text"><b>Live cursors for everyone</b><span>Off: nobody in the room sees or shares cursors</span></span><span class="switch" aria-hidden="true"><span></span></span>
+            </button>
           </div>
           <div id="setPw" class="set-pw">
             <label for="pwIn" class="set-pw-label">Room password</label>
@@ -132,6 +135,12 @@
             <button type="button" id="pwRemove" class="set-action" hidden>Remove the password</button>
           </div>
           <p id="pwNote" class="set-tip pw-note" hidden></p>
+          <div class="set-mine d-only">
+            <p class="set-mine-title">Just for you</p>
+            <button type="button" id="cursorsBtn" class="set-row" role="switch" aria-checked="true">
+              <span class="set-text"><b>Live cursors</b><span id="cursorsSub">See friends' cursors move, and share yours</span></span><span class="switch" aria-hidden="true"><span></span></span>
+            </button>
+          </div>
           <div id="setHostOnly" class="set-foot">
             <button type="button" id="clearChat" class="set-action">Clear chat for everyone</button>
             <p class="set-tip">Tap someone's name in the Room list to make them a co-host or the host, or to remove them.</p>
@@ -330,6 +339,7 @@
   </form>
 </div>
 
+<canvas id="cursors" class="cursors" aria-hidden="true"></canvas>
 <div id="toast" class="toast" role="status"></div>
 <script src="/app.js"></script>
 </body>

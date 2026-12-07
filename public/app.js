@@ -104,6 +104,8 @@
       if (m.t === "chatlog") { chatMsgs = []; redrawChat(m.msgs || []); return; }
       if (m.t === "chatDel") { redrawChat(chatMsgs.filter((x) => x.id !== m.id)); return; }
       if (m.t === "chat") { addChat(m.m); return; }
+      if (m.t === "cur") { if (!S?.cursorsOff) onRemoteCursor(m); return; }
+      if (m.t === "curClear") { remote.clear(); stopSharing(); g.clearRect(0, 0, cv.width, cv.height); return; }
       if (m.t === "typing") { if (!isMe(m)) { typers.set(m.cid, { name: m.name, until: Date.now() + 4500 }); showTyping(); } return; }
       if (m.t === "react") { floatReaction(m.e, isMe(m) ? "you" : m.name); return; }
       if (m.t === "error") { importing = false; showResults(`<p class="msg">${esc(m.text)}</p>`); toast(m.text); return; }
@@ -125,6 +127,8 @@
       hostCid = m.host || null;
       cohosts = Array.isArray(m.cohosts) ? m.cohosts : [];
       roomHasPw = !!m.pw;
+      dropGoneCursors();
+      if (S?.cursorsOff) { remote.clear(); stopSharing(); }
       if (pwNeeded) { pwNeeded = false; closePasswordGate(); }
       render();
       sync();
@@ -803,6 +807,9 @@
       b.setAttribute("aria-checked", String(!!locks[b.dataset.lock]));
       b.setAttribute("aria-disabled", String(!host));
     }
+    $("#roomCursorsBtn").setAttribute("aria-checked", String(!S?.cursorsOff));
+    $("#roomCursorsBtn").setAttribute("aria-disabled", String(!host));
+    showCursorsBtn();
     $("#setHostOnly").hidden = !host;
     $("#setRole").textContent = amOwner() ? "You're the host" : amCohost() ? "You're a co-host" : hostName ? `Host: ${hostName}` : "";
     $("#setSub").textContent = host
@@ -833,6 +840,11 @@
   $("#setMenu").addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.id === "roomCursorsBtn") {
+      if (!amHost()) { toast("Only the host can change this."); return; }
+      send({ t: "roomCursors", on: b.getAttribute("aria-checked") !== "true" });
+      return;
+    }
     if (b.dataset.lock) {
       if (!amHost()) { toast("Only the host can change this."); return; }
       send({ t: "lock", what: b.dataset.lock, on: b.getAttribute("aria-checked") !== "true" });
@@ -1213,6 +1225,170 @@
   $("#invite").addEventListener("click", copyInvite);
   $("#roomBtn").addEventListener("click", copyInvite);
 
+  // ---- Live cursors (desktop only) ----
+  // Your mouse position is sent up to ~12 times a second while this tab is in front, as a
+  // fraction of the part of the page it's over ("zone"), so it lands on the same thing on
+  // a friend's screen whatever their window size or zoom. Friends' cursors glide to each
+  // update on a spring and leave a short comet tail. Nothing is saved on the server.
+  const CURSOR_ZONES = ["screen", "np", "lyrics", "queue", "chat", "dock", "top"]; // checked in this order
+  const zoneEl = (z) => (z === "page" ? null : $(z === "top" ? ".top" : "." + z));
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const TRAIL_MS = reduceMotion ? 0 : 550;
+  let cursorsOn = store.get("sq-cursors") !== "0";
+  const remote = new Map(); // cid -> cursor
+  let curPending = null, curTimer = 0, curLastSent = 0, curSharing = false, curLastPos = null;
+  const CUR_EVERY = 85; // ms between updates (~12 a second); the spring keeps it smooth on the other side
+
+  function flushCursor() {
+    curTimer = 0;
+    if (!curPending) return;
+    const { x, y } = curPending;
+    curPending = null;
+    if (curLastPos && Math.abs(curLastPos.x - x) < 2 && Math.abs(curLastPos.y - y) < 2) return; // didn't really move
+    curLastPos = { x, y };
+    curLastSent = performance.now();
+    let z = "page", fx = x / innerWidth, fy = y / innerHeight;
+    for (const name of CURSOR_ZONES) {
+      const el = zoneEl(name);
+      if (!visible(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+        z = name; fx = (x - r.left) / r.width; fy = (y - r.top) / r.height;
+        break;
+      }
+    }
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    send({ t: "cur", z, x: clamp(fx), y: clamp(fy) });
+    curSharing = true;
+  }
+  function stopSharing() {
+    clearTimeout(curTimer); curTimer = 0; curPending = null;
+    curLastPos = null;
+    if (curSharing) { curSharing = false; send({ t: "cur", off: true }); }
+  }
+  addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse" || !cursorsOn || !joined || !S || S.cursorsOff || stopped || !$("#gate").hidden || isNarrow() || document.hidden) return;
+    curPending = { x: e.clientX, y: e.clientY };
+    if (!curTimer) curTimer = setTimeout(flushCursor, Math.max(0, CUR_EVERY - (performance.now() - curLastSent)));
+  }, { passive: true });
+  document.documentElement.addEventListener("mouseleave", stopSharing);
+  addEventListener("blur", stopSharing);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopSharing(); });
+
+  function onRemoteCursor(m) {
+    if (isMe(m) || !m.cid) return;
+    let c = remote.get(m.cid);
+    if (m.off) { if (c) c.hidden = true; return; }
+    if (!c) {
+      c = { cid: m.cid, name: m.name, x: 0, y: 0, vx: 0, vy: 0, trail: [], alpha: 0, lastMsg: 0, ready: false, hidden: false };
+      remote.set(m.cid, c);
+    }
+    Object.assign(c, { name: m.name, z: m.z, fx: m.x, fy: m.y, hidden: false, lastMsg: performance.now() });
+    startCursors();
+  }
+  function dropGoneCursors() {
+    for (const cid of remote.keys()) if (!peers.some((p) => p.cid === cid)) remote.delete(cid);
+  }
+
+  const cv = $("#cursors");
+  const g = cv.getContext("2d");
+  let curRaf = 0, curPrev = 0;
+  function startCursors() { if (!curRaf) { curPrev = performance.now(); curRaf = requestAnimationFrame(cursorFrame); } }
+  function cursorFrame(now) {
+    curRaf = 0;
+    const dt = Math.min(now - curPrev, 34); curPrev = now;
+    // Size the layer to the window in screen pixels (the page itself may be zoomed).
+    const dpr = Math.min(2, devicePixelRatio || 1), z = zoom();
+    if (cv.width !== Math.round(innerWidth * dpr) || cv.height !== Math.round(innerHeight * dpr)) {
+      cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
+    }
+    cv.style.width = innerWidth / z + "px"; cv.style.height = innerHeight / z + "px";
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, innerWidth, innerHeight);
+    const show = cursorsOn && !isNarrow();
+    let busy = false;
+    for (const c of remote.values()) {
+      // Where is that spot on my screen?
+      let tx, ty, gone = c.hidden;
+      if (c.z === "page") { tx = c.fx * innerWidth; ty = c.fy * innerHeight; }
+      else {
+        const el = zoneEl(c.z);
+        if (!visible(el)) gone = true;
+        else { const r = el.getBoundingClientRect(); tx = r.left + c.fx * r.width; ty = r.top + c.fy * r.height; }
+      }
+      if (!gone) {
+        if (!c.ready) { c.ready = true; c.x = tx; c.y = ty; c.vx = c.vy = 0; c.trail = []; }
+        // Spring follow between the ~12-a-second updates.
+        const s = dt / 1000, k = 190, d = 24;
+        c.vx += (k * (tx - c.x) - d * c.vx) * s; c.vy += (k * (ty - c.y) - d * c.vy) * s;
+        c.x += c.vx * s; c.y += c.vy * s;
+      }
+      // Shown while they're moving and for 3 s after; fades when idle, quickly when gone.
+      const want = !gone && now - c.lastMsg < 3000 ? 1 : 0;
+      const tau = want ? 140 : gone ? 120 : 420;
+      c.alpha += (want - c.alpha) * (1 - Math.exp(-dt / tau));
+      if (gone && c.alpha < 0.02) c.ready = false; // reappear where they are, not glide in from far away
+      const last = c.trail[c.trail.length - 1];
+      if (!gone && c.ready && (!last || Math.hypot(c.x - last.x, c.y - last.y) >= 1.5)) c.trail.push({ x: c.x, y: c.y, t: now });
+      while (c.trail.length && now - c.trail[0].t > TRAIL_MS) c.trail.shift();
+      if (show && c.alpha > 0.01) drawCursor(c, now);
+      if (c.alpha > 0.01 || want) busy = true;
+    }
+    if (busy) curRaf = requestAnimationFrame(cursorFrame); // stops by itself when nobody's moving
+  }
+  const rgbOf = (hex) => { const n = parseInt(hex.slice(1), 16); return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`; };
+  function drawCursor(c, now) {
+    const a = c.alpha, rgb = rgbOf(avColor(c));
+    // Tail: thick and bright at the head, thin and faint at the end. Flat ends so the
+    // see-through pieces don't overlap into bright dots.
+    const pts = c.trail;
+    if (TRAIL_MS && pts.length > 2) {
+      g.lineCap = "butt";
+      for (let i = 1; i < pts.length; i++) {
+        const life = Math.max(0, 1 - (now - pts[i].t) / TRAIL_MS);
+        g.strokeStyle = `rgba(${rgb},${(life * life * 0.75 * a).toFixed(3)})`;
+        g.lineWidth = 1 + 8 * Math.pow(life, 1.4);
+        g.beginPath(); g.moveTo(pts[i - 1].x, pts[i - 1].y); g.lineTo(pts[i].x, pts[i].y); g.stroke();
+      }
+    }
+    // Head: soft glow, bright core, coloured ring.
+    const glow = g.createRadialGradient(c.x, c.y, 0, c.x, c.y, 18);
+    glow.addColorStop(0, `rgba(${rgb},${0.55 * a})`);
+    glow.addColorStop(1, `rgba(${rgb},0)`);
+    g.fillStyle = glow; g.beginPath(); g.arc(c.x, c.y, 18, 0, Math.PI * 2); g.fill();
+    g.fillStyle = `rgba(255,255,255,${0.95 * a})`; g.beginPath(); g.arc(c.x, c.y, 3.2, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = `rgba(${rgb},${a})`; g.lineWidth = 2; g.beginPath(); g.arc(c.x, c.y, 5.2, 0, Math.PI * 2); g.stroke();
+    // Name tag.
+    g.font = "600 12px Figtree, system-ui, sans-serif";
+    const label = String(c.name || "Guest").slice(0, 24);
+    const w = g.measureText(label).width + 16, lx = c.x + 12, ly = c.y + 12, h = 22, rr = 11;
+    g.fillStyle = `rgba(${rgb},${0.95 * a})`;
+    g.beginPath();
+    g.moveTo(lx + rr, ly); g.lineTo(lx + w - rr, ly); g.arc(lx + w - rr, ly + rr, rr, -Math.PI / 2, Math.PI / 2);
+    g.lineTo(lx + rr, ly + h); g.arc(lx + rr, ly + rr, rr, Math.PI / 2, Math.PI * 1.5); g.closePath(); g.fill();
+    g.fillStyle = `rgba(22,19,26,${a})`;
+    g.fillText(label, lx + 8, ly + 15);
+  }
+
+  // The switch lives in the gear menu ("Just for you"); it's this browser's own setting.
+  function showCursorsBtn() {
+    const roomOff = !!S?.cursorsOff;
+    $("#cursorsBtn").setAttribute("aria-checked", String(cursorsOn && !roomOff));
+    $("#cursorsBtn").setAttribute("aria-disabled", String(roomOff));
+    $("#cursorsSub").textContent = !roomOff ? "See friends' cursors move, and share yours"
+      : amHost() ? "Off for the whole room (Live cursors for everyone, above)" : "The host turned cursors off for this room";
+  }
+  showCursorsBtn();
+  $("#cursorsBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (S?.cursorsOff) { toast("The host turned live cursors off for this room."); return; }
+    cursorsOn = !cursorsOn;
+    store.set("sq-cursors", cursorsOn ? "1" : "0");
+    showCursorsBtn();
+    if (!cursorsOn) { stopSharing(); g.clearRect(0, 0, cv.width, cv.height); } else startCursors();
+    toast(cursorsOn ? "Live cursors on" : "Live cursors off: you won't see or share cursors");
+  });
+
   // ---- Joining ----
   // First visit: ask for a name (that click also lets the browser play sound).
   // Later visits: join straight away, muted until the first click (browser rule).
@@ -1294,6 +1470,7 @@
   // The room turned us away: say why, stop the music, offer a new room.
   function blocked(title, text) {
     stopped = true;
+    stopSharing();
     const g = $("#gate");
     g.classList.remove("rename");
     g.classList.add("stopped");

@@ -32,7 +32,7 @@ const KIND = {
   play: "playback", pause: "playback", seek: "playback", skip: "playback", playNow: "playback", ended: "playback",
   remove: "edit", clear: "edit", move: "edit", moveTo: "edit", hello: "hello",
   lock: "host", kick: "host", clearChat: "host", delMsg: "edit", report: "edit",
-  makeHost: "host", cohost: "host", setPassword: "host", typing: "typing",
+  makeHost: "host", cohost: "host", setPassword: "host", typing: "typing", roomCursors: "host",
 };
 const SLOW = {
   chat: "You're sending messages too fast. Wait a few seconds.",
@@ -653,6 +653,8 @@ async function lyricsRoute(url, env, ip) {
 }
 
 const REACTIONS = new Set(["🔥", "❤️", "😂", "👏", "😍", "🕺"]);
+// Parts of the page a live cursor can be over (must match CURSOR_ZONES in public/app.js).
+const CURSOR_ZONES = new Set(["top", "screen", "np", "lyrics", "queue", "chat", "dock", "page"]);
 
 // ---------- Room ----------
 
@@ -672,6 +674,7 @@ export class Room extends DurableObject {
     this.pwOk = []; // ids of people who got in with the password (not asked again)
     this.resolving = new Set();
     this.importing = false;
+    this.curAt = new WeakMap(); // socket -> when it last sent a cursor position (rate limit)
     this.leaving = new Map(); // cid -> timer for a "left" note that waits in case it was just a refresh
     this.touched = 0; // when the clean-up alarm was last pushed back
     this.hits = new Map(); // person (cid or socket) -> { kind: [times] } for ROOM_LIMITS
@@ -951,6 +954,27 @@ export class Room extends DurableObject {
         this.sendAll({ t: "chat", m: msg });
         return;
       }
+      case "cur": {
+        // Live cursors: relayed to everyone else, never saved. Position is a fraction (0–1)
+        // of one part of the page ("zone"), so it lands on the same thing on every screen.
+        if (s.cursorsOff && !m.off) return; // the host turned cursors off for the room
+        if (!m.off) {
+          // At most ~12 a second per tab (the browser sends no more than that; this stops a
+          // modified page from flooding the room). "off" always goes through, so a cursor never sticks.
+          if (now - (this.curAt.get(ws) || 0) < 70) return;
+          this.curAt.set(ws, now);
+        }
+        const msg = { t: "cur", cid: att.cid, name: who };
+        if (m.off) msg.off = true;
+        else {
+          if (!CURSOR_ZONES.has(m.z)) return;
+          const x = Number(m.x), y = Number(m.y);
+          if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
+          Object.assign(msg, { z: m.z, x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 });
+        }
+        this.sendAll(msg, ws);
+        return;
+      }
       case "react": {
         // Not saved: reactions only matter to whoever is here right now.
         if (!REACTIONS.has(m.e)) return;
@@ -1066,6 +1090,17 @@ export class Room extends DurableObject {
         return;
       }
       // ---- Host only ----
+      case "roomCursors": {
+        // Host or co-host turns live cursors off (or back on) for everybody in the room.
+        if (!host) return;
+        const off = !m.on;
+        if (!!s.cursorsOff === off) return;
+        s.cursorsOff = off;
+        await this.event("room_cursors", { on: !off });
+        this.note(`${who} turned live cursors ${off ? "off" : "on"} for the room`);
+        if (off) this.sendAll({ t: "curClear" }); // everyone drops the cursors on screen now
+        break;
+      }
       case "lock": {
         if (!host || !(m.what in LOCKS)) return;
         s.locks = { ...locks, [m.what]: !!m.on };
