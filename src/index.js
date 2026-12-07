@@ -24,7 +24,8 @@ const ROOM_LIMITS = {
   hello: [[10, 60000]], // joining and name changes
   host: [[20, 10000]],
   typing: [[8, 10000]],
-  password: [[6, 60000], [20, 600000]], // wrong guesses at a room password
+  password: [[6, 60000], [20, 600000]], // tries at a room password, per person
+  passwordRoom: [[30, 600000]], // tries at a room password, everyone together (stops guessing from many tabs)
 };
 const KIND = {
   chat: "chat", react: "react", add: "add", import: "import",
@@ -880,9 +881,18 @@ export class Room extends DurableObject {
         // anyone in the room when it was set get straight in.
         if (!att.joined && this.pw && !isHost && !this.cohosts.includes(cid) && !this.pwOk.includes(cid)) {
           const given = typeof m.pw === "string" ? m.pw.slice(0, 100) : "";
-          if (!given || !(await this.checkPassword(given))) {
-            if (given && !this.allow(ws, "password")) return this.notice(ws, "Too many wrong passwords. Wait a minute.");
-            ws.send(JSON.stringify({ t: "needPassword", wrong: !!given }));
+          if (!given) {
+            ws.send(JSON.stringify({ t: "needPassword", wrong: false }));
+            return;
+          }
+          // Count every try BEFORE checking it, per person and for the whole room, so guessing stops
+          // at the limit (a right guess past the limit is refused too, until the wait is over).
+          if (!this.allow("pw:" + cid, "password") || !this.allow("pw:room", "passwordRoom")) {
+            ws.send(JSON.stringify({ t: "needPassword", wrong: false, wait: true }));
+            return;
+          }
+          if (!(await this.checkPassword(given))) {
+            ws.send(JSON.stringify({ t: "needPassword", wrong: true }));
             return;
           }
           this.pwOk = [...this.pwOk.filter((x) => x !== cid), cid].slice(-500);

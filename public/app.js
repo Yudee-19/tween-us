@@ -109,7 +109,7 @@
       if (m.t === "error") { importing = false; showResults(`<p class="msg">${esc(m.text)}</p>`); toast(m.text); return; }
       if (m.t === "you") { me = m.cid || null; render(); return; }
       if (m.t === "notice") { toast(m.text); return; }
-      if (m.t === "needPassword") { askPassword(m.wrong); return; }
+      if (m.t === "needPassword") { askPassword(m.wrong, m.wait); return; }
       // The room has a password. If we join on our own (name remembered), the room decides whether to ask;
       // if we're still on the join screen, show the password box next to the name.
       if (m.t === "pwRoom") { if (!joined) askPassword(false); return; }
@@ -1227,15 +1227,17 @@
   }
   $("#name").value = myName;
   // The room has a password: ask for it on the join screen (also when your name is remembered).
-  function askPassword(wrong) {
+  function askPassword(wrong, wait) {
     pwNeeded = true;
+    const btn = $("#gateBtn");
+    btn.disabled = false;
     const g = $("#gate");
     g.classList.remove("rename");
     g.classList.add("needpw");
     $("#gateTitle").textContent = "This room has a password";
     $("#gateText").textContent = "Ask the person who invited you for it.";
     $("#gatePw").hidden = false;
-    $("#gatePwMsg").textContent = wrong ? "That password isn't right. Try again." : "";
+    $("#gatePwMsg").textContent = wait ? "Too many tries. Wait a few minutes, then try again." : wrong ? "That password isn't right. Try again." : "";
     $("#gateBtn").textContent = "Join the room";
     g.hidden = false;
     const pw = $("#roomPw");
@@ -1246,6 +1248,7 @@
     const g = $("#gate");
     if (!g.classList.contains("needpw")) return;
     g.classList.remove("needpw");
+    $("#gateBtn").disabled = false;
     $("#gatePw").hidden = true;
     $("#roomPw").value = "";
     $("#gateTitle").textContent = "You're invited to the queue";
@@ -1256,6 +1259,16 @@
     if (pwNeeded) {
       roomPw = $("#roomPw").value;
       if (!roomPw.trim()) { $("#gatePwMsg").textContent = "Type the room password."; $("#roomPw").focus(); return; }
+      // Keep the join screen up until the room answers: in (the room appears) or not (it says why).
+      myName = $("#name").value.trim().slice(0, 24) || "Guest";
+      store.set("sq-name", myName);
+      soundLocked = false;
+      $("#gatePwMsg").textContent = "";
+      $("#gateBtn").disabled = true;
+      $("#gateBtn").textContent = "Checking…";
+      if (!joined) { joined = true; loadYT(); }
+      hello();
+      return;
     }
     myName = $("#name").value.trim().slice(0, 24) || "Guest";
     store.set("sq-name", myName);
