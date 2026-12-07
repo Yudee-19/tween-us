@@ -1,4 +1,4 @@
-// Song Queue homepage: runs the live-room demos (desktop and phone), the Features lyrics loop,
+// ’Tween Us homepage: runs the live-room demos (desktop and phone), the Features lyrics loop,
 // and the card wheel. Ported from the design canvas scripts. All songs and art are made up.
 (() => {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;

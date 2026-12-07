@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 24 100 72" width="100" height="72">
+  <title>'Tween Us</title>
+  <!-- Back record (teal label) -->
+  <circle cx="46" cy="60" r="30" fill="#3A3542"/>
+  <circle cx="46" cy="60" r="21" fill="none" stroke="#5E5868" stroke-width="2"/>
+  <circle cx="46" cy="60" r="9" fill="#8CCFC9"/>
+  <!-- Front record (pink label), cut out from the back one -->
+  <circle cx="76" cy="60" r="33" fill="#111013"/>
+  <circle cx="76" cy="60" r="30" fill="#4A4453"/>
+  <circle cx="76" cy="60" r="21" fill="none" stroke="#5E5868" stroke-width="2"/>
+  <path d="M60.4 44.4A22 22 0 0 1 76 38" fill="none" stroke="#F4F1FA" stroke-opacity=".45" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="76" cy="60" r="9" fill="#E295B0"/>
+  <circle cx="76" cy="60" r="2.5" fill="#111013"/>
+</svg>

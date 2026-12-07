@@ -1,4 +1,8 @@
-# Song Queue
+# ’Tween Us
+
+(Formerly Song Queue.) Live at https://tweenus.yudee.app. The old address, sang.yudee.app,
+and the workers.dev one send people to the new address and bring their saved name and host key
+along (`movedPage` in `src/index.js`, `public/carry.js`).
 
 A shared YouTube song queue. Open a room, send the link to a friend, and you can both
 search for songs, add them, reorder them, and skip. Every browser in the room plays the
@@ -93,3 +97,11 @@ Paste a playlist or album link into the search box to add up to 200 songs at onc
   YouTube quota, daily totals, the moderation feed, and close / delete for any room.
 - Anyone who has a room link can join that room. Room names are random, so they're hard
   to guess, but don't post a link publicly if you want to keep the room to yourselves.
+
+## Brand files
+
+- `public/logo.svg` (two records, used in page headers) and `public/icon.svg` (app icon / favicon).
+- `public/og.png`: the 1200×630 image shown when a link is shared (X, WhatsApp, LinkedIn, Discord…).
+  Its source is `brand/og.html`. After changing it or the icon, run `python brand/render.py`
+  (uses Chrome or Edge) to re-make `og.png` and the PNG icons.
+- Name font: Bricolage Grotesque 800, lowercase, with a pink apostrophe: ’tween us.

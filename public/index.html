@@ -4,12 +4,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111013">
-<title>Song Queue</title>
+<title>’Tween Us</title>
+<script src="/carry.js"></script>
 <meta name="description" content="A shared YouTube song queue for you and your friends.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2318161B'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23E295B0'/%3E%3Ccircle cx='16' cy='16' r='1.5' fill='%23111013'/%3E%3C/svg%3E">
+<meta property="og:site_name" content="’Tween Us">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Join my room on ’Tween Us">
+<meta property="og:description" content="Same song, same second: queue YouTube together, chat and react. Tap to join, no sign-up.">
+<meta property="og:image" content="https://tweenus.yudee.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Two vinyl records next to the words ’tween us: Two people, one song.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Join my room on ’Tween Us">
+<meta name="twitter:description" content="Same song, same second: queue YouTube together, chat and react. Tap to join, no sign-up.">
+<meta name="twitter:image" content="https://tweenus.yudee.app/og.png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Funnel+Display:wght@600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Funnel+Display:wght@600;700;800&family=Bricolage+Grotesque:opsz,wght@12..96,800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
 <script>
   // Laptops: zoom the whole app out so it looks like a big screen (the 3-column layout),
@@ -64,9 +78,9 @@
 <div class="app">
   <header class="top">
     <div class="brand">
-      <span class="disc" id="disc" aria-hidden="true"></span>
+      <svg class="disc" id="disc" viewBox="12 24 100 72" aria-hidden="true"><circle cx="46" cy="60" r="30" fill="#3A3542"/><circle cx="46" cy="60" r="21" fill="none" stroke="#5E5868" stroke-width="2"/><circle cx="46" cy="60" r="9" fill="#8CCFC9"/><g class="rec-front"><circle cx="76" cy="60" r="33" fill="#111013"/><circle cx="76" cy="60" r="30" fill="#4A4453"/><circle cx="76" cy="60" r="21" fill="none" stroke="#5E5868" stroke-width="2"/><path d="M60.4 44.4A22 22 0 0 1 76 38" fill="none" stroke="#F4F1FA" stroke-opacity=".45" stroke-width="3" stroke-linecap="round"/><circle cx="76" cy="60" r="9" fill="#E295B0"/><circle cx="76" cy="60" r="2.5" fill="#111013"/></g></svg>
       <div class="brand-text">
-        <span class="logo">Song Queue</span>
+        <span class="logo"><span class="ap">’</span>tween us</span>
         <button id="roomBtn" class="room-btn" type="button" aria-label="Copy invite link">
           <span id="conn" class="dot" aria-hidden="true"></span><span id="roomName"></span><span id="mListening" class="m-only"></span>
           <svg class="d-only" width="13" height="13"><use href="#i-copy"/></svg>

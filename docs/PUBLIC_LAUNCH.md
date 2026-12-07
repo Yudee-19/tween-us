@@ -1,4 +1,4 @@
-# Making Song Queue public — plan
+# Making ’Tween Us (formerly Song Queue) public — plan
 
 Status: **in progress** (written 2026-12-06, updated 2026-12-06). Room clean-up, abuse limits,
 host controls and moderation basics are built and **deployed** (2026-12-06, version 831c794b).
@@ -51,6 +51,10 @@ lawyer review. Anyone with a room link can join, and one YouTube API key serves 
     added songs, where songs came from; problems (unplayable videos, lyrics hit rate, failed
     searches / imports, unmatched Spotify songs); Report-link clicks; and a **30-day join log**
     (name, room, time, country, timezone, device). Privacy Policy updated for the join log.
+
+- [x] **Renamed to ’Tween Us** (2026-12-07): new address tweenus.yudee.app; sang.yudee.app and
+  workers.dev hand visitors over with their name and host key. Logo (two records), app icons,
+  share image (`public/og.png`) and share tags on every page.
 
 Known limits: a removed person can come back with a new browser id (another browser or
 Incognito); there's no room password; if the host loses their browser data the room has no

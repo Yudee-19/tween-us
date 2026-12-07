@@ -158,7 +158,7 @@
     const lines = [`Room: ${location.origin}/?r=${room}`];
     if (msg) lines.push("", `Message from "${msg.name}" at ${new Date(msg.at).toISOString()}:`, `"${msg.text}"`);
     lines.push("", "What's wrong:", "");
-    return `mailto:${REPORT_TO}?subject=${encodeURIComponent(`Song Queue report: room ${room}`)}&body=${encodeURIComponent(lines.join("\n"))}`;
+    return `mailto:${REPORT_TO}?subject=${encodeURIComponent(`’Tween Us report: room ${room}`)}&body=${encodeURIComponent(lines.join("\n"))}`;
   }
   $("#report").href = reportHref();
   // Count Report clicks (only that one was clicked; the email itself goes from your mail app).
@@ -570,7 +570,7 @@
     $("#playBtn").setAttribute("aria-label", S.playing ? "Pause" : "Play");
     $("#eq").classList.toggle("paused", !(c && S.playing));
     $("#disc").classList.toggle("spin", !!(c && S.playing));
-    document.title = c ? `${c.title} · Song Queue` : "Song Queue";
+    document.title = c ? `${c.title} · ’Tween Us` : "’Tween Us";
     if (waveFor !== (c?.id || "idle") + $("#waveBars").childElementCount) buildWave();
 
     // Up next (dock)

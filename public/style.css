@@ -1,5 +1,5 @@
 /*
-  Song Queue — design "A-2 · Softer pink" from the Song Queue redesign canvas.
+  ’Tween Us (formerly Song Queue) — design "A-2 · Softer pink" from the Song Queue redesign canvas.
   Desktop (≥1100px): header with search · [stage + lyrics | up next | room chat] · dock.
   Phone / narrow: header · video · now playing · controls · tabs (up next / chat / lyrics) · one panel.
 */
@@ -53,13 +53,14 @@ svg { flex: none }
 /* ---------- Header ---------- */
 .top { flex: none; height: 76px; display: flex; align-items: center; gap: 20px; padding: 0 24px }
 .brand { display: flex; align-items: center; gap: 12px; flex: none }
-.disc { width: 38px; height: 38px; border-radius: 50%; flex: none;
-  background: radial-gradient(circle, var(--bg) 0 8%, var(--pink) 9% 30%, #18161B 31% 62%, #2A2730 63% 64%, #18161B 65%);
-  box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 8px 24px -6px rgba(0,0,0,.55) }
-.disc.spin { animation: spin 3.2s linear infinite }
+/* The logo: two records. The front (pink) one spins while music plays. */
+.disc { width: 53px; height: 38px; flex: none; display: block; overflow: visible }
+.disc .rec-front { transform-box: fill-box; transform-origin: center }
+.disc.spin .rec-front { animation: spin 3.2s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
 .brand-text { display: flex; flex-direction: column; gap: 2px }
-.logo { font-family: var(--display); font-weight: 800; font-size: 20px; line-height: 1.1; letter-spacing: -.01em }
+.logo { font-family: "Bricolage Grotesque", var(--display); font-weight: 800; font-size: 22px; line-height: 1.1; letter-spacing: -.04em }
+.logo .ap { color: var(--pink) }
 .room-btn { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--mute); font-size: 13px; line-height: 1.2; white-space: nowrap }
 .room-btn:hover { color: var(--text) }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none }
@@ -438,8 +439,8 @@ a.ibtn { text-decoration: none }
   .d-only { display: none !important }
   .app { max-width: 760px; margin-inline: auto }
   .top { height: 64px; gap: 10px; padding: 0 12px 0 16px }
-  .disc { width: 32px; height: 32px }
-  .logo { font-size: 17px; line-height: 1.15 }
+  .disc { width: 44px; height: 32px }
+  .logo { font-size: 19px; line-height: 1.15 }
   .room-btn { font-size: 12px; gap: 6px }
   .dot { width: 6px; height: 6px }
   .top-right { gap: 6px }

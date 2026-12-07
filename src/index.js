@@ -135,6 +135,10 @@ export default {
 
     if (path.startsWith("/api/")) return json({ error: "not_found" }, 404);
 
+    // Old addresses: pages move to tweenus.yudee.app (the /api routes above keep working there,
+    // so rooms already open on the old address stay connected).
+    if (isOldHost(url.hostname, env)) return movedPage(url, env);
+
     // "Open a room": make up a room name and go there.
     if (path === "/new") return Response.redirect(new URL("/?r=" + newRoomName(), url).toString(), 302);
     // The homepage lives at "/"; a room link ("/?r=name") still opens the room itself.
@@ -142,6 +146,57 @@ export default {
     return env.ASSETS.fetch(req);
   },
 };
+
+// ---------- The move from Song Queue (sang.yudee.app) to ’Tween Us (tweenus.yudee.app) ----------
+const NEW_ORIGIN = "https://tweenus.yudee.app";
+// To try the move locally (wrangler dev rewrites every request's host, so it can't tell addresses
+// apart): run a second dev server with --var OLD_HOST_TEST:all --var NEW_ORIGIN_TEST:http://localhost:<port of the first>.
+const isOldHost = (host, env) => host === "sang.yudee.app" || host.endsWith(".workers.dev") || env.OLD_HOST_TEST === "all";
+
+// A tiny page instead of a plain redirect: it hands this browser's saved name, browser id and host
+// key to the new address in the #fragment (never sent to a server; public/carry.js takes it in), so
+// people keep their name and stay host of their rooms. It also has the share tags, for link previews.
+function movedPage(url, env) {
+  const target = (env.NEW_ORIGIN_TEST || NEW_ORIGIN) + url.pathname + url.search;
+  const attr = target.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const js = JSON.stringify(target).replace(/</g, "\\u003c");
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>’Tween Us (formerly Song Queue)</title>
+<meta name="robots" content="noindex">
+<link rel="canonical" href="${attr}">
+<meta property="og:site_name" content="’Tween Us">
+<meta property="og:title" content="’Tween Us · Same song, same second">
+<meta property="og:description" content="Song Queue is now ’Tween Us. Queue YouTube together and hear it at the same moment.">
+<meta property="og:image" content="${NEW_ORIGIN}/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="${NEW_ORIGIN}/og.png">
+<link rel="icon" href="${NEW_ORIGIN}/icon.svg" type="image/svg+xml">
+<script>
+(function () {
+  var t = ${js}, d = {}, n = 0;
+  try {
+    ["sq-name", "sq-cid", "sq-key", "sq-vol", "sq-listen", "sq-chatsound"].forEach(function (k) {
+      var v = localStorage.getItem(k);
+      if (v !== null) { d[k] = v; n++; }
+    });
+  } catch (e) {}
+  location.replace(t + (n ? "#sqm=" + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(d))))) : location.hash));
+})();
+</script>
+<noscript><meta http-equiv="refresh" content="0;url=${attr}"></noscript>
+</head>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#111013;color:#F4F1FA;font:16px/1.5 system-ui,sans-serif">
+<p>Song Queue is now ’Tween Us. <a href="${attr}" style="color:#EDB0C5">Continue to tweenus.yudee.app</a></p>
+</body>
+</html>`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+}
 
 // ---------- Admin (/admin page + /api/admin/*) ----------
 // Sign-in: the ADMIN_PASSWORD secret. A correct password gets a cookie signed with it

@@ -4,15 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#111013">
-<title>Song Queue · Same song, same second</title>
+<title>’Tween Us · Same song, same second</title>
+<script src="/carry.js"></script>
 <meta name="description" content="A shared YouTube queue for you and your friends. Open a room, send the link, and everyone hears the same song at the same moment, with live lyrics and a chat on the side. Free, no sign-up.">
-<meta property="og:title" content="Song Queue · Same song, same second">
-<meta property="og:description" content="Open a room, send the link, and listen to music together in sync. Free, no sign-up.">
+<meta property="og:site_name" content="’Tween Us">
 <meta property="og:type" content="website">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2318161B'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23E295B0'/%3E%3Ccircle cx='16' cy='16' r='1.5' fill='%23111013'/%3E%3C/svg%3E">
+<meta property="og:title" content="’Tween Us · Same song, same second">
+<meta property="og:description" content="Open a room, send the link, and listen to music together in sync. Free, no sign-up.">
+<meta property="og:url" content="https://tweenus.yudee.app/">
+<meta property="og:image" content="https://tweenus.yudee.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Two vinyl records next to the words ’tween us: Two people, one song.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="’Tween Us · Same song, same second">
+<meta name="twitter:description" content="Open a room, send the link, and listen to music together in sync. Free, no sign-up.">
+<meta name="twitter:image" content="https://tweenus.yudee.app/og.png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&amp;family=Funnel+Display:wght@500;600;700;800&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&amp;family=Funnel+Display:wght@500;600;700;800&amp;family=Bricolage+Grotesque:opsz,wght@12..96,800&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/home.css">
 </head>
 <body style="margin:0;background:#111013">
@@ -22,8 +34,8 @@
 
   <header class="nav" style="position: relative; z-index: 3; max-width: 1240px; margin: 0 auto; padding: 22px 24px; display: flex; align-items: center; justify-content: space-between; gap: 20px">
     <a href="#top" style="display: flex; align-items: center; gap: 12px; color: #F4F1FA; text-decoration: none">
-      <span aria-hidden="true" style="width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle, #111013 0 8%, #E295B0 9% 30%, #18161B 31% 62%, #2A2730 63% 64%, #18161B 65%); box-shadow: 0 0 0 1px rgba(255,255,255,.08)"></span>
-      <span style="font-family: 'Funnel Display', Figtree, sans-serif; font-weight: 800; font-size: 20px">Song Queue</span>
+      <img src="/logo.svg" alt="" width="47" height="34" style="display: block; flex: none">
+      <span style="font-family: 'Bricolage Grotesque', Figtree, sans-serif; font-weight: 800; font-size: 20px; letter-spacing: -.04em"><span style="color: #E295B0">’</span>tween us</span>
     </a>
     <nav class="nav-links" aria-label="Page" style="display: flex; gap: 32px; font-size: 15px; font-weight: 500"><a href="#demo">See it live</a><a href="#how">How it works</a><a href="#features">Features</a><a href="#faq">FAQ</a></nav>
     <a class="btn-p" href="/new" style="height: 44px; display: inline-flex; align-items: center; padding: 0 20px; border-radius: 999px; background: #E295B0; color: #2A0F1A; font-weight: 700; font-size: 15px; text-decoration: none">Open a room</a>
@@ -466,8 +478,8 @@
 
       <!-- app header -->
       <div style="position: relative; flex: none; height: 64px; display: flex; align-items: center; gap: 16px; padding: 0 18px">
-        <span style="width: 32px; height: 32px; border-radius: 50%; background: radial-gradient(circle, #111013 0 8%, #E295B0 9% 30%, #18161B 31% 62%, #2A2730 63% 64%, #18161B 65%); box-shadow: 0 0 0 1px rgba(255,255,255,.08)"></span>
-        <span style="display: flex; flex-direction: column; line-height: 1.15"><b style="font-family: 'Funnel Display', Figtree, sans-serif; font-weight: 800; font-size: 17px">Song Queue</b><span style="display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: #ABA6B0"><span style="width: 6px; height: 6px; border-radius: 50%; background: #8CCFC9"></span>tidal-l9xei</span></span>
+        <img src="/logo.svg" alt="" width="44" height="32" style="display: block; flex: none">
+        <span style="display: flex; flex-direction: column; line-height: 1.15"><b style="font-family: 'Bricolage Grotesque', Figtree, sans-serif; font-weight: 800; font-size: 17px; letter-spacing: -.04em"><span style="color: #E295B0">’</span>tween us</b><span style="display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: #ABA6B0"><span style="width: 6px; height: 6px; border-radius: 50%; background: #8CCFC9"></span>tidal-l9xei</span></span>
         <span style="flex: 1; max-width: 460px; height: 40px; margin-inline: auto; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-radius: 14px; border: 1px solid #2C2A31; background: rgba(26,24,29,.86); font-size: 13px; color: #8E8994"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ABA6B0" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>Search songs, or paste a YouTube, YT Music or Spotify link</span>
         <span style="display: flex; align-items: center; gap: 8px"><span style="display: flex"><span style="width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: #E295B0; color: #2A0F1A; font-size: 11px; font-weight: 700; box-shadow: 0 0 0 2px #111013">Y</span><span style="width: 28px; height: 28px; margin-left: -7px; border-radius: 50%; display: grid; place-items: center; background: #8CCFC9; color: #0E2422; font-size: 11px; font-weight: 700; box-shadow: 0 0 0 2px #111013">D</span></span><span style="font-size: 12px; color: #ABA6B0">2 listening</span></span>
         <span style="height: 38px; display: inline-flex; align-items: center; padding: 0 14px; border-radius: 999px; background: #E295B0; color: #2A0F1A; font-weight: 700; font-size: 13px">Invite a friend</span>
@@ -562,7 +574,7 @@
         <span style="font-family: 'Funnel Display', Figtree, sans-serif; font-weight: 700; font-size: 15px; color: #E295B0">01</span>
         <h3 style="margin: 0; font-family: 'Funnel Display', Figtree, sans-serif; font-weight: 700; font-size: 26px; line-height: 1.15">Open a room</h3>
         <p style="margin: 0; color: #ABA6B0">You get your own room with a random name that's hard to guess.</p>
-        <span style="margin-top: 8px; align-self: flex-start; padding: 8px 12px; border-radius: 10px; background: #18171B; border: 1px solid #252329; font-size: 13px; color: #CBC7CF; font-family: ui-monospace, Menlo, monospace">sang.yudee.app/?r=tidal-l9xei</span>
+        <span style="margin-top: 8px; align-self: flex-start; padding: 8px 12px; border-radius: 10px; background: #18171B; border: 1px solid #252329; font-size: 13px; color: #CBC7CF; font-family: ui-monospace, Menlo, monospace">tweenus.yudee.app/?r=tidal-l9xei</span>
       </li>
       <li style="display: flex; flex-direction: column; gap: 14px; padding: 28px; border-radius: 24px; background: rgba(26,24,29,.86); border: 1px solid #252329">
         <span style="font-family: 'Funnel Display', Figtree, sans-serif; font-weight: 700; font-size: 15px; color: #E295B0">02</span>
@@ -692,15 +704,15 @@
             Why did a song get skipped?
             <svg class="chev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#E295B0" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
           </summary>
-          <p style="margin: 0; padding: 0 4px 24px; max-width: 680px; color: #ABA6B0">Some videos, mostly official music videos from certain labels, do not allow playback on other sites. Song Queue skips those automatically and tells you.</p>
+          <p style="margin: 0; padding: 0 4px 24px; max-width: 680px; color: #ABA6B0">Some videos, mostly official music videos from certain labels, do not allow playback on other sites. ’Tween Us skips those automatically and tells you.</p>
         </details>
       
         <details style="border-bottom: 1px solid #252329">
           <summary style="display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 4px; font-size: 19px; font-weight: 600">
-            Does Song Queue host the music?
+            Does ’Tween Us host the music?
             <svg class="chev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#E295B0" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
           </summary>
-          <p style="margin: 0; padding: 0 4px 24px; max-width: 680px; color: #ABA6B0">No. Song Queue doesn't store any songs, videos, lyrics or other copyrighted material on its servers. Music plays straight from YouTube in YouTube's own player, lyrics come from LRCLIB, and album art loads from YouTube. For each room it only keeps song titles and links, the queue and the chat.</p>
+          <p style="margin: 0; padding: 0 4px 24px; max-width: 680px; color: #ABA6B0">No. ’Tween Us doesn't store any songs, videos, lyrics or other copyrighted material on its servers. Music plays straight from YouTube in YouTube's own player, lyrics come from LRCLIB, and album art loads from YouTube. For each room it only keeps song titles and links, the queue and the chat.</p>
         </details>
       
     </div>
@@ -1050,7 +1062,7 @@
   </section>
 
   <footer style="max-width: 1200px; margin: 0 auto; padding: 56px 24px 48px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; font-size: 14px; color: #8E8994">
-    <span style="display: flex; align-items: center; gap: 10px"><b style="font-family: 'Funnel Display', Figtree, sans-serif; color: #F4F1FA; font-size: 16px">Song Queue</b> made by <a href="https://yudee.dev">yudee</a> · <a href="https://x.com/yudeeboi">X</a></span>
+    <span style="display: flex; align-items: center; gap: 10px"><b style="font-family: 'Bricolage Grotesque', Figtree, sans-serif; color: #F4F1FA; font-size: 16px; letter-spacing: -.04em"><span style="color: #E295B0">’</span>tween us</b> made by <a href="https://yudee.dev">yudee</a> · <a href="https://x.com/yudeeboi">X</a></span>
     <span style="display: flex; flex-wrap: wrap; gap: 6px 18px"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/guidelines">Guidelines</a><a href="/copyright">Copyright</a></span>
     <span>Music plays from YouTube. Lyrics from <a href="https://lrclib.net">LRCLIB</a>.</span>
   </footer>
@@ -1061,8 +1073,8 @@
 
   <header class="nav" style="position: relative; z-index: 3; padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px">
     <a href="#m-top" style="display: flex; align-items: center; gap: 10px; color: #F4F1FA; text-decoration: none">
-      <span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle, #111013 0 8%, #E295B0 9% 30%, #18161B 31% 62%, #2A2730 63% 64%, #18161B 65%); box-shadow: 0 0 0 1px rgba(255,255,255,.08)"></span>
-      <span style="font-family: 'Funnel Display', Figtree, sans-serif; font-weight: 800; font-size: 18px">Song Queue</span>
+      <img src="/logo.svg" alt="" width="42" height="30" style="display: block; flex: none">
+      <span style="font-family: 'Bricolage Grotesque', Figtree, sans-serif; font-weight: 800; font-size: 18px; letter-spacing: -.04em"><span style="color: #E295B0">’</span>tween us</span>
     </a>
     <a class="btn-p" href="/new" style="height: 40px; display: inline-flex; align-items: center; padding: 0 16px; border-radius: 999px; background: #E295B0; color: #2A0F1A; font-weight: 700; font-size: 14px; text-decoration: none">Open a room</a>
   </header>
@@ -1503,8 +1515,8 @@
       <!-- app header -->
       <div style="position: relative; flex: none; height: 50px; margin-top: 36px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px 0 14px">
         <span style="display: flex; align-items: center; gap: 8px">
-          <span style="width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle, #111013 0 8%, #E295B0 9% 30%, #18161B 31% 62%, #2A2730 63% 64%, #18161B 65%)"></span>
-          <span style="display: flex; flex-direction: column; line-height: 1.15"><b style="font-family: 'Funnel Display', Figtree, sans-serif; font-weight: 800; font-size: 14px">Song Queue</b><span style="display: inline-flex; align-items: center; gap: 5px; font-size: 10px; color: #ABA6B0"><span style="width: 5px; height: 5px; border-radius: 50%; background: #8CCFC9"></span>tidal-l9xei · 2 listening</span></span>
+          <img src="/logo.svg" alt="" width="36" height="26" style="display: block; flex: none">
+          <span style="display: flex; flex-direction: column; line-height: 1.15"><b style="font-family: 'Bricolage Grotesque', Figtree, sans-serif; font-weight: 800; font-size: 14px; letter-spacing: -.04em"><span style="color: #E295B0">’</span>tween us</b><span style="display: inline-flex; align-items: center; gap: 5px; font-size: 10px; color: #ABA6B0"><span style="width: 5px; height: 5px; border-radius: 50%; background: #8CCFC9"></span>tidal-l9xei · 2 listening</span></span>
         </span>
         <span style="display: flex; align-items: center; gap: 5px">
           <span style="display: flex"><span style="width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: #E295B0; color: #2A0F1A; font-size: 10px; font-weight: 700; box-shadow: 0 0 0 2px #111013">Y</span><span style="width: 24px; height: 24px; margin-left: -6px; border-radius: 50%; display: grid; place-items: center; background: #8CCFC9; color: #0E2422; font-size: 10px; font-weight: 700; box-shadow: 0 0 0 2px #111013">D</span></span>
@@ -1568,7 +1580,7 @@
         <span style="font-family: 'Funnel Display', Figtree, sans-serif; font-weight: 700; font-size: 14px; color: #E295B0">01</span>
         <h3 style="margin: 0; font-family: 'Funnel Display', Figtree, sans-serif; font-weight: 700; font-size: 22px; line-height: 1.15">Open a room</h3>
         <p style="margin: 0; color: #ABA6B0">You get your own room with a random name that's hard to guess.</p>
-        <span style="align-self: flex-start; padding: 7px 11px; border-radius: 10px; background: #18171B; border: 1px solid #252329; font-size: 12px; color: #CBC7CF; font-family: ui-monospace, Menlo, monospace">sang.yudee.app/?r=tidal-l9xei</span>
+        <span style="align-self: flex-start; padding: 7px 11px; border-radius: 10px; background: #18171B; border: 1px solid #252329; font-size: 12px; color: #CBC7CF; font-family: ui-monospace, Menlo, monospace">tweenus.yudee.app/?r=tidal-l9xei</span>
       </li>
       <li style="display: flex; flex-direction: column; gap: 10px; padding: 22px; border-radius: 22px; background: rgba(26,24,29,.86); border: 1px solid #252329">
         <span style="font-family: 'Funnel Display', Figtree, sans-serif; font-weight: 700; font-size: 14px; color: #E295B0">02</span>
@@ -1695,15 +1707,15 @@
             Why did a song get skipped?
             <svg class="chev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#E295B0" stroke-width="2" stroke-linecap="round" style="flex: none"><path d="M12 5v14M5 12h14"></path></svg>
           </summary>
-          <p style="margin: 0; padding: 0 2px 20px; color: #ABA6B0; font-size: 15px">Some videos, mostly official music videos from certain labels, do not allow playback on other sites. Song Queue skips those automatically and tells you.</p>
+          <p style="margin: 0; padding: 0 2px 20px; color: #ABA6B0; font-size: 15px">Some videos, mostly official music videos from certain labels, do not allow playback on other sites. ’Tween Us skips those automatically and tells you.</p>
         </details>
       
         <details style="border-bottom: 1px solid #252329">
           <summary style="display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 18px 2px; font-size: 16.5px; font-weight: 600">
-            Does Song Queue host the music?
+            Does ’Tween Us host the music?
             <svg class="chev" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#E295B0" stroke-width="2" stroke-linecap="round" style="flex: none"><path d="M12 5v14M5 12h14"></path></svg>
           </summary>
-          <p style="margin: 0; padding: 0 2px 20px; color: #ABA6B0; font-size: 15px">No. Song Queue doesn't store any songs, videos, lyrics or other copyrighted material on its servers. Music plays straight from YouTube in YouTube's own player, lyrics come from LRCLIB, and album art loads from YouTube. For each room it only keeps song titles and links, the queue and the chat.</p>
+          <p style="margin: 0; padding: 0 2px 20px; color: #ABA6B0; font-size: 15px">No. ’Tween Us doesn't store any songs, videos, lyrics or other copyrighted material on its servers. Music plays straight from YouTube in YouTube's own player, lyrics come from LRCLIB, and album art loads from YouTube. For each room it only keeps song titles and links, the queue and the chat.</p>
         </details>
       
     </div>
@@ -2014,7 +2026,7 @@
   </section>
 
   <footer style="padding: 44px 20px 40px; display: flex; flex-direction: column; gap: 14px; font-size: 14px; color: #8E8994">
-    <span style="display: flex; align-items: center; gap: 8px"><b style="font-family: 'Funnel Display', Figtree, sans-serif; color: #F4F1FA; font-size: 16px">Song Queue</b> made by <a href="https://yudee.dev">yudee</a> · <a href="https://x.com/yudeeboi">X</a></span>
+    <span style="display: flex; align-items: center; gap: 8px"><b style="font-family: 'Bricolage Grotesque', Figtree, sans-serif; color: #F4F1FA; font-size: 16px; letter-spacing: -.04em"><span style="color: #E295B0">’</span>tween us</b> made by <a href="https://yudee.dev">yudee</a> · <a href="https://x.com/yudeeboi">X</a></span>
     <span style="display: flex; flex-wrap: wrap; gap: 6px 18px"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/guidelines">Guidelines</a><a href="/copyright">Copyright</a></span>
     <span>Music plays from YouTube. Lyrics from <a href="https://lrclib.net">LRCLIB</a>.</span>
   </footer>
