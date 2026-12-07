@@ -624,22 +624,25 @@
     progress();
   }
 
-  // ---- Host bar in the Room panel ----
-  const LOCK_NAMES = { playback: "playback", clear: "clearing", reorder: "queue order" };
+  // ---- Room settings (gear in the top right) ----
+  // The host switches locks on and off here; everyone else sees the same switches, read-only.
   let kickArmed = null, kickT = 0, chatClearArmed = 0;
   function renderHost() {
     const locks = S?.locks || {};
     const host = amHost();
-    $("#hostBar").hidden = !host;
     document.body.classList.toggle("is-host", host);
-    for (const b of $$("#hostBar [data-lock]")) b.setAttribute("aria-pressed", String(!!locks[b.dataset.lock]));
     const hostName = peers.find((p) => p.cid === hostCid)?.name;
-    const on = Object.keys(LOCK_NAMES).filter((k) => locks[k]).map((k) => LOCK_NAMES[k]);
-    const note = $("#hostNote");
-    note.hidden = host || (!on.length && !hostName);
-    note.innerHTML = on.length
-      ? `${icon("lock", 13)}<span>${hostName ? `${esc(hostName)} (host)` : "The host"} has locked ${esc(on.join(", "))}</span>`
-      : hostName ? `<span>${esc(hostName)} is the host</span>` : "";
+    for (const b of $$("#hostBar [data-lock]")) {
+      b.setAttribute("aria-checked", String(!!locks[b.dataset.lock]));
+      b.setAttribute("aria-disabled", String(!host));
+    }
+    $("#setHostOnly").hidden = !host;
+    $("#setRole").textContent = host ? "You're the host" : hostName ? `Host: ${hostName}` : "";
+    $("#setSub").textContent = host
+      ? "Switch a lock on and only you can do that."
+      : hostName ? `Only ${hostName} can change these.` : "Only the room's host can change these.";
+    // A dot on the gear while anything is locked.
+    $("#setDot").hidden = !Object.values(locks).some(Boolean);
     // Show what's locked right on the controls, too.
     const pl = isLocked("playback");
     for (const id of ["#playBtn", "#skipBtn"]) $(id).classList.toggle("locked", pl);
@@ -647,16 +650,26 @@
     $("#clearBtn").classList.toggle("locked", isLocked("clear"));
     $("#queue").classList.toggle("locked", isLocked("reorder"));
   }
-  $("#hostBar").addEventListener("click", (e) => {
+  function toggleSettings(open) {
+    $("#setMenu").classList.toggle("open", open);
+    $("#setBtn").setAttribute("aria-expanded", String(open));
+    if (open) $("#setMenu").querySelector('.set-row:not([aria-disabled="true"]), .set-action')?.focus({ preventScroll: true });
+  }
+  $("#setBtn").addEventListener("click", (e) => { e.stopPropagation(); toggleSettings(!$("#setMenu").classList.contains("open")); });
+  $("#setMenu").addEventListener("click", (e) => {
     const b = e.target.closest("button");
-    if (!b || !amHost()) return;
-    if (b.dataset.lock) { send({ t: "lock", what: b.dataset.lock, on: b.getAttribute("aria-pressed") !== "true" }); return; }
-    if (b.id === "clearChat") {
+    if (!b) return;
+    if (b.dataset.lock) {
+      if (!amHost()) { toast("Only the host can change this."); return; }
+      send({ t: "lock", what: b.dataset.lock, on: b.getAttribute("aria-checked") !== "true" });
+      return;
+    }
+    if (b.id === "clearChat" && amHost()) {
       // Two taps, like clearing the queue.
-      if (Date.now() - chatClearArmed < 3000) { send({ t: "clearChat" }); chatClearArmed = 0; b.textContent = "Clear chat"; return; }
+      if (Date.now() - chatClearArmed < 3000) { send({ t: "clearChat" }); chatClearArmed = 0; b.textContent = "Clear chat for everyone"; return; }
       chatClearArmed = Date.now();
-      b.textContent = "Tap again to clear";
-      setTimeout(() => { b.textContent = "Clear chat"; }, 3000);
+      b.textContent = "Tap again to clear the chat";
+      setTimeout(() => { b.textContent = "Clear chat for everyone"; }, 3000);
     }
   });
   $("#peers").addEventListener("click", (e) => {
@@ -773,13 +786,17 @@
   addEventListener("keydown", (e) => {
     const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName);
     if (e.key === "/" && !typing && !isNarrow()) { e.preventDefault(); $("#q").focus(); }
-    if (e.key === "Escape") { showResults(""); closeMenu(); toggleReacts(false); }
+    if (e.key === "Escape") {
+      if ($("#setMenu").classList.contains("open")) { toggleSettings(false); $("#setBtn").focus(); }
+      showResults(""); closeMenu(); toggleReacts(false);
+    }
   });
   document.addEventListener("click", (e) => {
     // (A button that re-drew the results is no longer on the page; that click came from inside.)
     if (e.target.isConnected && !e.target.closest("#results, .searchForm") && $("#results").innerHTML && !isNarrow()) showResults("");
     if (!e.target.closest("#rowMenu, .qmore")) closeMenu();
     if (!e.target.closest("#reacts, #reactToggle")) toggleReacts(false);
+    if (!e.target.closest(".set-wrap")) toggleSettings(false);
   });
 
   // ---- Host locks ----

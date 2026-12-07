@@ -24,7 +24,8 @@ lawyer review. Anyone with a room link can join, and one YouTube API key serves 
   host key in their browser (`sq-key`; the visible browser id `cid` isn't enough). In the
   Room panel the host can lock Playback (skip, seek, pause, play now), Clear queue, and
   Reorder (moving or removing other people's songs), remove a person (two taps; their
-  browser id is kept out of the room), and clear chat. Others see who the host is and what's
+  browser id is kept out of the room), and clear chat. The locks and Clear chat live under
+  the gear (Room settings) in the top right; guests see the same switches read-only. Others see who the host is and what's
   locked, locked controls are dimmed, and trying one explains why. The Room panel now also
   shows on phones (Chat tab).
 - [x] **Moderation basics.** The host can delete any chat message, everyone can delete their
