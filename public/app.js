@@ -27,6 +27,9 @@
     history.replaceState(null, "", "?r=" + room);
   }
   $("#roomName").textContent = room;
+  // Arrived from "Open a room" (/new): remember it, and keep the address clean for the invite link.
+  const openedNew = new URLSearchParams(location.search).get("new") === "1";
+  if (openedNew) history.replaceState(null, "", "?r=" + room);
   $("#gateRoom").textContent = "Room " + room;
 
   // ---- Who am I ----
@@ -766,6 +769,18 @@
     // Join screen
     if (!$("#gate").hidden) {
       $("#gateRoom").textContent = `Room ${room} · ${listeningTxt}`;
+      // Nobody has used this room yet (a new room, or a mistyped link): say so.
+      const g = $("#gate");
+      if (!g.classList.contains("rename") && !g.classList.contains("needpw") && !stopped) {
+        const fresh = !hostCid && !c && !n && !S.history.length && !ps.length;
+        $("#gateTitle").textContent = !fresh ? "You're invited to the queue" : openedNew ? "Your new room is ready" : "This is a new room";
+        $("#gateText").textContent = !fresh
+          ? "Pick a name so everyone knows who added what. This browser remembers you next time."
+          : openedNew
+            ? "Pick a name, then send the link to your friends. You'll be the host."
+            : "Nobody has used it yet. Pick a name to open it, then send the link to your friends. Came here from an invite? Check the link: it may have a typo.";
+        $("#gateBtn").textContent = fresh ? "Open this room" : "Join the room";
+      }
       $("#gateNow").hidden = !c || $("#gate").classList.contains("rename") || stopped;
       if (c) {
         $("#gateSong").textContent = c.title;

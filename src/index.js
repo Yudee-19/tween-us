@@ -149,6 +149,7 @@ export default {
     const ip = req.headers.get("cf-connecting-ip") || "local";
     if (path === "/api/search") return searchRoute(url, env, ip);
     if (path === "/api/lookup") return lookupRoute(url, env, ip);
+    if (path === "/api/room-exists") return roomExistsRoute(url, env, ip);
     if (path === "/api/lyrics") return lyricsRoute(url, env, ip);
     if (path.startsWith("/api/admin/")) return adminRoute(req, url, env, ip);
 
@@ -183,10 +184,17 @@ export default {
       const raw = (url.searchParams.get("code") || "").trim();
       const m = raw.match(/[?&]r=([A-Za-z0-9-]{1,40})/);
       const room = (m ? m[1] : raw).toLowerCase();
-      return Response.redirect(new URL(/^[a-z0-9-]{1,40}$/.test(room) ? "/?r=" + room : "/", url).toString(), 302);
+      let ok = /^[a-z0-9-]{1,40}$/.test(room);
+      if (ok) {
+        try {
+          await ipLimit(env, ip, "lookup");
+          ok = await env.ROOMS.get(env.ROOMS.idFromName(room)).exists();
+        } catch {}
+      }
+      return Response.redirect(new URL(ok ? "/?r=" + room : "/?join=notfound#join", url).toString(), 302);
     }
     // "Open a room": make up a room name and go there.
-    if (path === "/new") return Response.redirect(new URL("/?r=" + newRoomName(), url).toString(), 302);
+    if (path === "/new") return Response.redirect(new URL("/?r=" + newRoomName() + "&new=1", url).toString(), 302);
     // The homepage lives at "/"; a room link ("/?r=name") still opens the room itself.
     if (path === "/" && !url.searchParams.get("r")) return secure(await env.ASSETS.fetch(new Request(new URL("/home", url), req)), path);
     return secure(await env.ASSETS.fetch(req), path);
@@ -522,6 +530,21 @@ async function searchRoute(url, env, ip) {
     } catch {}
     return json({ error: e instanceof QuotaError ? "quotaExceeded" : "youtube_error" }, 502);
   }
+}
+
+// "Join with a code": is there a room by that name? (Rate limited like link lookups, so codes
+// can't be guessed by trying lots of them.)
+async function roomExistsRoute(url, env, ip) {
+  const raw = (url.searchParams.get("code") || "").trim();
+  const m = raw.match(/[?&]r=([A-Za-z0-9-]{1,40})/);
+  const room = (m ? m[1] : raw).toLowerCase();
+  if (!/^[a-z0-9-]{1,40}$/.test(room)) return json({ room: null, exists: false });
+  try {
+    await ipLimit(env, ip, "lookup");
+  } catch (e) {
+    return limited(e);
+  }
+  return json({ room, exists: await env.ROOMS.get(env.ROOMS.idFromName(room)).exists() });
 }
 
 // Title lookup for a pasted link via YouTube oEmbed (no API key needed).
@@ -1157,6 +1180,11 @@ export class Room extends DurableObject {
     } catch {}
   }
   // Close (nobody can join, everyone is sent away) or reopen the room.
+  // Has anyone ever used this room (and it isn't deleted)? Asking doesn't create anything.
+  async exists() {
+    return !!(this.host || this.hasData || this.state.current || this.state.queue.length || this.chat.length);
+  }
+
   async adminClose(on) {
     this.closed = !!on;
     await this.ctx.storage.put("closed", this.closed);

@@ -231,7 +231,8 @@
   };
   for (const f of document.querySelectorAll("form.join-code")) {
     const input = f.querySelector("input"), msg = f.nextElementSibling;
-    f.addEventListener("submit", (e) => {
+    const btn = f.querySelector("button");
+    f.addEventListener("submit", async (e) => {
       e.preventDefault();
       const room = roomOf(input.value);
       if (!room) {
@@ -239,10 +240,31 @@
         input.focus();
         return;
       }
-      location.href = "/?r=" + encodeURIComponent(room);
+      // Only go to rooms that exist, so a typo doesn't open an empty new room.
+      btn.disabled = true;
+      btn.textContent = "Checking…";
+      try {
+        const r = await fetch("/api/room-exists?code=" + encodeURIComponent(room));
+        const d = await r.json().catch(() => ({}));
+        if (r.status === 429) { msg.textContent = "Too many tries. Wait a minute and try again."; return; }
+        if (r.ok && !d.exists) { msg.textContent = `No room with the code ${room.toUpperCase()}. Check it with the person who invited you, or open a new room.`; input.select(); return; }
+        location.href = "/?r=" + encodeURIComponent(room);
+      } catch {
+        location.href = "/?r=" + encodeURIComponent(room); // offline check failed: let the room page sort it out
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Join";
+      }
     });
     input.addEventListener("input", () => { msg.textContent = ""; });
     input.addEventListener("focus", () => { input.style.borderColor = "rgba(226,149,176,.6)"; });
     input.addEventListener("blur", () => { input.style.borderColor = "#38353E"; });
   }
 })();
+
+// Came back from /join with a code that doesn't exist (the no-JavaScript path).
+if (new URLSearchParams(location.search).get("join") === "notfound") {
+  const msg = document.querySelector(".join-code-msg");
+  if (msg) msg.textContent = "No room with that code. Check it with the person who invited you, or open a new room.";
+  history.replaceState(null, "", location.pathname);
+}
