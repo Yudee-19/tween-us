@@ -36,7 +36,11 @@
     cid = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
     store.set("sq-cid", cid);
   }
-  const isMe = (o) => (o?.cid ? o.cid === cid : o?.name === myName);
+  // The room knows us by an id the server makes from our private key (it tells us on joining);
+  // until then (or with an older server) fall back to the browser id.
+  let me = null;
+  const myId = () => me || cid;
+  const isMe = (o) => (o?.cid ? o.cid === myId() || o.cid === cid : o?.name === myName);
   // A secret that stays in this browser: it proves you're the host of rooms you opened.
   // (Your browser id is visible to the room, so it can't prove anything on its own.)
   let hostKey = store.get("sq-key");
@@ -97,6 +101,7 @@
       if (m.t === "chat") { addChat(m.m); return; }
       if (m.t === "react") { floatReaction(m.e, isMe(m) ? "you" : m.name); return; }
       if (m.t === "error") { importing = false; showResults(`<p class="msg">${esc(m.text)}</p>`); toast(m.text); return; }
+      if (m.t === "you") { me = m.cid || null; render(); return; }
       if (m.t === "notice") { toast(m.text); return; }
       if (m.t === "kicked") { blocked("You were removed from this room", "The host removed you from this room. You can open a room of your own."); return; }
       if (m.t === "closed") { blocked("This room is closed", "The site admin closed this room. You can open a room of your own."); return; }
@@ -728,7 +733,9 @@
         <a href="https://www.youtube.com/results?search_query=${encodeURIComponent(q)}" target="_blank" rel="noopener">find it on YouTube</a> and paste the link here.</p>`);
       return;
     }
-    if (r.status === 429) throw new Error(`You've searched a lot. Try again in ${waitText(d.retry)}, or paste a YouTube link.`);
+    if (r.status === 429) throw new Error(d.error === "site_limit"
+      ? "Search is busy today: the site's daily YouTube search limit is used up. Paste a YouTube link instead, that always works."
+      : `You've searched a lot. Try again in ${waitText(d.retry)}, or paste a YouTube link.`);
     if (!r.ok) throw new Error(/quota/i.test(d.error || "") ? "Today's YouTube search limit is used up. Paste a YouTube link instead." : "Search failed. Try again, or paste a YouTube link.");
     searchCache[type] = results = d.items || [];
     if (!results.length) {
@@ -806,7 +813,7 @@
   });
 
   // ---- Host locks ----
-  const amHost = () => !!hostCid && hostCid === cid;
+  const amHost = () => !!hostCid && hostCid === myId();
   const LOCK_MSG = {
     playback: "The host has locked playback, so only they can skip, seek or pause.",
     clear: "The host has locked clearing the queue.",
@@ -824,7 +831,7 @@
   function act(a, key) {
     const it = S?.queue.find((q) => q.key === key);
     if ((a === "up" || a === "down" || a === "top") && !allowed("reorder")) return;
-    if (a === "del" && it && it.bycid !== cid && !allowed("reorder")) return;
+    if (a === "del" && it && !isMe({ cid: it.bycid }) && !allowed("reorder")) return;
     if (a === "now" && !allowed("playback")) return;
     if (a === "up" || a === "down") send({ t: "move", key, dir: a === "up" ? -1 : 1 });
     else if (a === "top") moveLocal(key, 0);

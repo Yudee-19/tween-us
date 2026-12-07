@@ -26,7 +26,7 @@ const ROOM_LIMITS = {
 };
 const KIND = {
   chat: "chat", react: "react", add: "add", import: "import",
-  play: "playback", pause: "playback", seek: "playback", skip: "playback", playNow: "playback",
+  play: "playback", pause: "playback", seek: "playback", skip: "playback", playNow: "playback", ended: "playback",
   remove: "edit", clear: "edit", move: "edit", moveTo: "edit", hello: "hello",
   lock: "host", kick: "host", clearChat: "host", delMsg: "edit", report: "edit",
 };
@@ -53,7 +53,27 @@ const IP_LIMITS = {
   lookup: [{ k: "l1", max: 20, ms: 60000 }, { k: "ld", max: 300, ms: 86400000 }],
   lyrics: [{ k: "y1", max: 30, ms: 60000 }],
   login: [{ k: "a1", max: 5, ms: 60000 }, { k: "ad", max: 30, ms: 86400000 }],
+  // Opening room connections (each tab, each reconnect): stops one visitor flooding rooms.
+  ws: [{ k: "w1", max: 30, ms: 60000 }, { k: "wh", max: 300, ms: 3600000 }],
 };
+// Whole-site caps (one shared counter each), so many visitors together can't use up everything.
+// YouTube gives ~100 searches a day: keep ~80 for people's searches and ~15 for matching Spotify
+// songs. Raise SEARCH_DAILY_CAP / MATCH_DAILY_CAP (wrangler vars) if Google grants more quota.
+const siteCaps = (env) => ({
+  search: [{ k: "sd", max: Number(env.SEARCH_DAILY_CAP) || 80, ms: 86400000 }],
+  match: [{ k: "md", max: Number(env.MATCH_DAILY_CAP) || 15, ms: 86400000 }],
+  // Wrong admin passwords from everywhere together: guessing from many addresses still stops.
+  loginFail: [{ k: "lf", max: 40, ms: 3600000 }],
+});
+
+// IPv6 users often get a whole block (/64) of addresses; count the block, not each address.
+function visitorKey(ip) {
+  if (!ip.includes(":")) return ip;
+  const [head, tail = ""] = ip.split("::");
+  const a = head ? head.split(":") : [], b = tail ? tail.split(":") : [];
+  const full = [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill("0"), ...b];
+  return full.slice(0, 4).map((x) => (x || "0").toLowerCase().replace(/^0+(?=.)/, "")).join(":") + "::/64";
+}
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
@@ -61,6 +81,12 @@ const BROWSER_UA =
 class UserError extends Error {}
 class QuotaError extends UserError {}
 class LimitError extends UserError {}
+
+// A person's public id in rooms: a short hash of their browser's private key.
+async function publicId(key) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("sq-id:" + key)));
+  return "p-" + [...d.slice(0, 12)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 // One line per notable event, for Cloudflare's Workers Logs (Observability) and `wrangler tail`.
 // Never logs IP addresses or chat text. Search the logs for "sq_event".
@@ -123,6 +149,11 @@ export default {
       if (req.headers.get("Upgrade") !== "websocket") {
         return new Response("Expected a WebSocket", { status: 426 });
       }
+      try {
+        await ipLimit(env, ip, "ws");
+      } catch {
+        return new Response("Too many connections. Wait a minute.", { status: 429 });
+      }
       // Tell the room where the visitor is (country, from Cloudflare) and what they use, for the
       // admin dashboard. Set here so a visitor can't fake them.
       const h = new Headers(req.headers);
@@ -142,10 +173,37 @@ export default {
     // "Open a room": make up a room name and go there.
     if (path === "/new") return Response.redirect(new URL("/?r=" + newRoomName(), url).toString(), 302);
     // The homepage lives at "/"; a room link ("/?r=name") still opens the room itself.
-    if (path === "/" && !url.searchParams.get("r")) return env.ASSETS.fetch(new Request(new URL("/home", url), req));
-    return env.ASSETS.fetch(req);
+    if (path === "/" && !url.searchParams.get("r")) return secure(await env.ASSETS.fetch(new Request(new URL("/home", url), req)), path);
+    return secure(await env.ASSETS.fetch(req), path);
   },
 };
+
+// ---------- Browser security headers ----------
+// Pages may load scripts only from this site and YouTube's player, frames only from YouTube, and
+// can't be shown inside other sites. (Inline scripts stay allowed: index.html has a small one.)
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://www.youtube.com https://s.ytimg.com",
+  "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+  "img-src 'self' data: https://i.ytimg.com https://*.ytimg.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src https://fonts.gstatic.com",
+  "connect-src 'self'",
+  "media-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+function secure(res, path) {
+  const r = new Response(res.body, res);
+  r.headers.set("x-content-type-options", "nosniff");
+  r.headers.set("referrer-policy", "strict-origin-when-cross-origin");
+  r.headers.set("x-frame-options", "DENY");
+  if ((r.headers.get("content-type") || "").includes("text/html")) r.headers.set("content-security-policy", CSP);
+  if (path.startsWith("/admin")) r.headers.set("cache-control", "no-store");
+  return r;
+}
 
 // ---------- The move from Song Queue (sang.yudee.app) to ’Tween Us (tweenus.yudee.app) ----------
 const NEW_ORIGIN = "https://tweenus.yudee.app";
@@ -233,11 +291,13 @@ async function adminRoute(req, url, env, ip) {
   if (url.pathname === "/api/admin/login" && req.method === "POST") {
     try {
       await ipLimit(env, ip, "login");
+      await siteLimit(env, "loginFail", true);
     } catch (e) {
       return limited(e);
     }
     const { password } = await req.json().catch(() => ({}));
     if (!(await sameText(String(password || ""), env.ADMIN_PASSWORD))) {
+      await siteLimit(env, "loginFail").catch(() => {});
       await report(env, "admin_login_failed");
       return json({ error: "wrong_password" }, 401);
     }
@@ -339,7 +399,7 @@ async function ytPlaylist(env, listId) {
     ytApi(env, "playlists", { part: "snippet", id: listId }).catch(() => null),
     (async () => {
       const out = [];
-      let pageToken = "";
+      let pageToken = "", pages = 0;
       do {
         const params = { part: "snippet", playlistId: listId, maxResults: "50" };
         if (pageToken) params.pageToken = pageToken;
@@ -356,7 +416,8 @@ async function ytPlaylist(env, listId) {
           });
         }
         pageToken = d.nextPageToken || "";
-      } while (pageToken && out.length < MAX_IMPORT);
+        pages++;
+      } while (pageToken && out.length < MAX_IMPORT && pages < 10); // at most 10 pages (500 entries)
       return out;
     })(),
   ]);
@@ -406,7 +467,7 @@ async function loadPlaylist(env, url) {
 
 // Count one request from this visitor; throws LimitError when over a limit.
 async function ipLimit(env, ip, what) {
-  const r = await env.LIMITS.get(env.LIMITS.idFromName(ip)).hit(IP_LIMITS[what]);
+  const r = await env.LIMITS.get(env.LIMITS.idFromName(visitorKey(ip))).hit(IP_LIMITS[what]);
   if (!r.ok) {
     await report(env, "ip_limited", { what, retry: r.retry });
     const e = new LimitError("rate_limited");
@@ -414,7 +475,19 @@ async function ipLimit(env, ip, what) {
     throw e;
   }
 }
-const limited = (e) => json({ error: "rate_limited", retry: e.retry }, 429);
+const limited = (e) => json({ error: e.site ? "site_limit" : "rate_limited", retry: e.retry }, 429);
+
+// A whole-site counter (see siteCaps). check=true only looks; otherwise it counts one.
+async function siteLimit(env, what, check = false) {
+  const stub = env.LIMITS.get(env.LIMITS.idFromName("site:" + what));
+  const r = await (check ? stub.peek(siteCaps(env)[what]) : stub.hit(siteCaps(env)[what]));
+  if (!r.ok) {
+    const e = new LimitError("site_limit");
+    e.retry = r.retry;
+    e.site = true;
+    throw e;
+  }
+}
 
 async function searchRoute(url, env, ip) {
   const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
@@ -422,7 +495,11 @@ async function searchRoute(url, env, ip) {
   if (!env.YOUTUBE_API_KEY) return json({ error: "no_key" }, 501);
   const mode = url.searchParams.get("type") === "videos" ? "videos" : "songs";
   try {
-    return json({ items: await ytSearch(env, q, 10, mode, () => ipLimit(env, ip, "search")), type: mode });
+    const before = async () => {
+      await ipLimit(env, ip, "search");
+      await siteLimit(env, "search");
+    };
+    return json({ items: await ytSearch(env, q, 10, mode, before), type: mode });
   } catch (e) {
     if (e instanceof LimitError) return limited(e);
     try {
@@ -569,6 +646,8 @@ export class Room extends DurableObject {
       this.bans = (await ctx.storage.get("bans")) || [];
       this.name = (await ctx.storage.get("name")) || "";
       this.closed = (await ctx.storage.get("closed")) || false;
+      // Only rooms someone has joined show in the admin dashboard (not every link opened).
+      this.hasData = !!(saved || this.chat.length || this.host || this.closed);
       // Rooms made before clean-up existed have no alarm yet: give them one.
       if ((saved || this.chat.length) && !(await ctx.storage.getAlarm())) await this.touch(true);
     });
@@ -711,8 +790,11 @@ export class Room extends DurableObject {
     switch (m.t) {
       case "hello": {
         const name = String(m.name || "").trim().slice(0, 24) || "Guest";
-        // A random id the browser keeps, so a refresh is the same person, not a new one.
-        const cid = /^[\w-]{8,40}$/.test(m.cid || "") ? m.cid : crypto.randomUUID();
+        // Who this is: an id made from the browser's private key (sent only to the server), so a
+        // refresh or a second tab is the same person, and nobody can copy someone else's id.
+        // Fixed once joined: changing it later would dodge limits and bans.
+        const key = /^[\w-]{16,64}$/.test(m.key || "") ? m.key : "";
+        const cid = att.joined ? att.cid : key ? await publicId(key) : "g-" + crypto.randomUUID();
         if (this.bans.includes(cid)) return this.kickSocket(ws);
         if (this.closed) return this.shut(ws, "closed");
         this.gone = false;
@@ -720,10 +802,13 @@ export class Room extends DurableObject {
           const here = new Set(this.peerList().map((p) => p.cid));
           if (!here.has(cid) && here.size >= MAX_PEOPLE) return this.full(ws);
         }
-        // The first person to join a room becomes its host. Their browser proves it with a
-        // secret key (never sent to anyone else), since browser ids are visible to the room.
-        const key = /^[\w-]{16,64}$/.test(m.key || "") ? m.key : "";
-        let isHost = !!key && this.host?.cid === cid && this.host?.key === key;
+        // The first person to join a room becomes its host. Their browser proves it with the same
+        // private key (never sent to anyone else).
+        let isHost = att.joined ? !!att.host : !!key && this.host?.key === key;
+        if (isHost && this.host.cid !== cid) {
+          this.host = { cid, key }; // hosts from before ids were made from keys
+          await this.ctx.storage.put("host", this.host);
+        }
         if (!this.host && key) {
           this.host = { cid, key };
           await this.ctx.storage.put("host", this.host);
@@ -735,9 +820,11 @@ export class Room extends DurableObject {
         // Was anyone else in the room? (Checked before this socket counts as joined.)
         const wasEmpty = !att.joined && !this.ctx.getWebSockets().some((w) => w !== ws && w.deserializeAttachment()?.joined);
         ws.serializeAttachment({ ...att, name, cid, joined: true, host: isHost, tz, joinedAt: att.joinedAt || now });
+        this.hasData = true;
         await this.touch();
         if (wasEmpty) await this.wakeUp(now);
         if (!att.joined) {
+          ws.send(JSON.stringify({ t: "you", cid }));
           ws.send(JSON.stringify({ t: "chatlog", msgs: this.chat }));
           const back = this.leaving.has(cid);
           if (back) {
@@ -853,7 +940,7 @@ export class Room extends DurableObject {
         break;
       case "seek": {
         if (!s.current?.id || locked("playback")) return;
-        const pos = Math.max(0, Number(m.pos) || 0);
+        const pos = Math.min(86400, Math.max(0, Number(m.pos) || 0)); // a number, at most a day
         if (s.playing) s.startedAt = now - pos * 1000;
         else s.pausedPos = pos;
         break;
@@ -968,6 +1055,7 @@ export class Room extends DurableObject {
     this.host = null;
     this.bans = [];
     this.closed = false;
+    this.hasData = false;
     this.touched = 0;
     return { ok: true };
   }
@@ -990,7 +1078,7 @@ export class Room extends DurableObject {
     this.reportSoon();
   }
   reportSoon() {
-    if (this.reportT || !this.name || this.gone) return;
+    if (this.reportT || !this.name || this.gone || !this.hasData) return;
     this.reportT = setTimeout(() => this.reportNow(), 3000);
   }
   // The room was just deleted: don't put it back on the dashboard until someone joins again.
@@ -1164,6 +1252,11 @@ export class Room extends DurableObject {
     if (c.day !== day) c = { day, n: 0 };
     if (c.n >= MAX_MATCHES_PER_DAY) await this.event("room_match_limit");
     if (c.n >= MAX_MATCHES_PER_DAY) throw new LimitError("room match limit");
+    try {
+      await siteLimit(this.env, "match");
+    } catch {
+      throw new QuotaError("site match limit");
+    }
     c.n++;
     await this.ctx.storage.put("matches", c);
   }
@@ -1290,6 +1383,17 @@ export class Limiter extends DurableObject {
     for (const r of rules) d[r.k].push(now);
     await this.ctx.storage.put("d", d);
     await this.ctx.storage.setAlarm(now + 86400000);
+    return { ok: true };
+  }
+
+  // Same check as hit(), without counting.
+  async peek(rules) {
+    const now = Date.now();
+    this.data ??= (await this.ctx.storage.get("d")) || {};
+    for (const r of rules) {
+      const t = (this.data[r.k] || []).filter((x) => x > now - r.ms);
+      if (t.length >= r.max) return { ok: false, retry: Math.ceil((t[0] + r.ms - now) / 1000) };
+    }
     return { ok: true };
   }
 

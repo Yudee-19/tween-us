@@ -56,6 +56,14 @@ lawyer review. Anyone with a room link can join, and one YouTube API key serves 
   workers.dev hand visitors over with their name and host key. Logo (two records), app icons,
   share image (`public/og.png`) and share tags on every page.
 
+- [x] **Security review fixes** (2026-12-08): people are identified by an id made from their
+  browser's private key (copying someone's visible id gains nothing; it can't change after
+  joining, so limits and bans hold); IPv6 visitors counted per /64 network; site-wide caps on
+  searches (`SEARCH_DAILY_CAP`, default 80/day), Spotify matching (`MATCH_DAILY_CAP`, 15/day)
+  and wrong admin passwords (40/hour); per-visitor limit on opening room connections (30/min);
+  seek capped; "ended" rate-limited; playlist import stops after 10 pages; rooms nobody joined
+  stay out of the admin list; security headers (CSP, no framing, nosniff) on every page.
+
 Known limits: a removed person can come back with a new browser id (another browser or
 Incognito); there's no room password; if the host loses their browser data the room has no
 host (locks stay as they were).
