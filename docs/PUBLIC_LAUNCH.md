@@ -38,7 +38,7 @@ lawyer review. Anyone with a room link can join, and one YouTube API key serves 
   No IPs or chat text. See them in the Cloudflare dashboard (Workers & Pages → song-queue →
   Observability / Logs, search `sq_event`) or live with `npx wrangler tail song-queue`.
 
-- [x] **Admin dashboard** at `/admin` (built 2026-12-06, not deployed yet). Sign in with the
+- [x] **Admin dashboard** at `/admin` (deployed 2026-12-06; additions deployed 2026-12-07). Sign in with the
   `ADMIN_PASSWORD` secret (cookie for 30 days; 5 tries a minute). Shows live rooms (people,
   what's playing, host here or away), YouTube quota used today (counted from our own API
   calls, per Pacific day), rooms opened / joins / songs / messages / searches / limits hit for
@@ -52,7 +52,7 @@ lawyer review. Anyone with a room link can join, and one YouTube API key serves 
     searches / imports, unmatched Spotify songs); Report-link clicks; and a **30-day join log**
     (name, room, time, country, timezone, device). Privacy Policy updated for the join log.
 
-- [x] **Renamed to ’Tween Us** (2026-12-07): new address tweenus.yudee.app; sang.yudee.app and
+- [x] **Renamed to ’Tween Us** (deployed 2026-12-07, version 14b27717): new address tweenus.yudee.app; sang.yudee.app and
   workers.dev hand visitors over with their name and host key. Logo (two records), app icons,
   share image (`public/og.png`) and share tags on every page.
 
