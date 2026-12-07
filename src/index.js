@@ -732,8 +732,11 @@ export class Room extends DurableObject {
           this.bump("rooms_opened");
         }
         const tz = typeof m.tz === "string" && m.tz.length <= 50 && TIMEZONE.test(m.tz) ? m.tz : att.tz || "";
+        // Was anyone else in the room? (Checked before this socket counts as joined.)
+        const wasEmpty = !att.joined && !this.ctx.getWebSockets().some((w) => w !== ws && w.deserializeAttachment()?.joined);
         ws.serializeAttachment({ ...att, name, cid, joined: true, host: isHost, tz, joinedAt: att.joinedAt || now });
         await this.touch();
+        if (wasEmpty) await this.wakeUp(now);
         if (!att.joined) {
           ws.send(JSON.stringify({ t: "chatlog", msgs: this.chat }));
           const back = this.leaving.has(cid);
@@ -840,11 +843,13 @@ export class Room extends DurableObject {
         if (!s.current?.id || s.playing || locked("playback")) return;
         s.startedAt = now - s.pausedPos * 1000;
         s.playing = true;
+        s.autoPaused = false;
         break;
       case "pause":
         if (!s.playing || locked("playback")) return;
         s.pausedPos = (now - s.startedAt) / 1000;
         s.playing = false;
+        s.autoPaused = false;
         break;
       case "seek": {
         if (!s.current?.id || locked("playback")) return;
@@ -944,6 +949,7 @@ export class Room extends DurableObject {
     await this.ctx.storage.put("closed", this.closed);
     await this.touch(true);
     if (this.closed) for (const w of this.ctx.getWebSockets()) this.shut(w, "closed");
+    if (this.closed) await this.pauseIfEmpty();
     await this.event(this.closed ? "admin_closed_room" : "admin_reopened_room");
     await this.reportNow();
     return { ok: true, closed: this.closed };
@@ -1041,6 +1047,7 @@ export class Room extends DurableObject {
       ws.send(JSON.stringify({ t: "kicked" }));
       ws.close(4003, "removed");
     } catch {}
+    this.pauseIfEmpty(ws);
   }
 
   tell(ws, text) {
@@ -1100,6 +1107,40 @@ export class Room extends DurableObject {
     s.playing = !!s.current;
     s.startedAt = now;
     s.pausedPos = 0;
+    s.autoPaused = false;
+  }
+
+  // ---- Nobody listening: the room pauses itself ----
+  // A song shouldn't keep "playing" in an empty room (the clock would run on, and the next person
+  // would land mid-song or past its end). When the last person leaves, pause and remember it;
+  // when someone joins again, carry on from the same spot.
+  async pauseIfEmpty(leaving) {
+    const s = this.state;
+    if (!s.playing || !s.current) return;
+    const anyone = this.ctx.getWebSockets().some((w) => w !== leaving && w.deserializeAttachment()?.joined);
+    if (anyone) return;
+    s.pausedPos = Math.max(0, (Date.now() - s.startedAt) / 1000);
+    s.playing = false;
+    s.autoPaused = true;
+    await this.save();
+    this.reportSoon();
+  }
+  async wakeUp(now) {
+    const s = this.state;
+    if (s.autoPaused && s.current) {
+      // Paused because everyone left: play on from where it stopped.
+      s.autoPaused = false;
+      if (s.current.id) {
+        s.startedAt = now - s.pausedPos * 1000;
+        s.playing = true;
+      }
+      await this.save();
+    } else if (s.playing && s.current) {
+      // Left "playing" with nobody here (from before rooms paused themselves): start the song over.
+      s.startedAt = now;
+      s.pausedPos = 0;
+      await this.save();
+    }
   }
 
   // Find a YouTube video for a song queued by name (from Spotify).
@@ -1190,6 +1231,7 @@ export class Room extends DurableObject {
     const att = ws.deserializeAttachment() || {};
     this.broadcast(ws);
     this.reportSoon();
+    await this.pauseIfEmpty(ws);
     if (!att.joined || !att.cid || this.bans.includes(att.cid)) return;
     const stillHere = () => this.ctx.getWebSockets().some((w) => w !== ws && w.deserializeAttachment()?.cid === att.cid);
     if (stillHere()) return; // another tab of the same browser is open
@@ -1206,6 +1248,7 @@ export class Room extends DurableObject {
 
   async webSocketError(ws) {
     this.broadcast(ws);
+    await this.pauseIfEmpty(ws);
   }
 
   // One entry per browser that has joined, even with several tabs open.
