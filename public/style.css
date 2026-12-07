@@ -359,7 +359,11 @@ a.ibtn { text-decoration: none }
 .next-text { min-width: 0; display: flex; flex-direction: column }
 .next-label { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--dim) }
 .next-text b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-#nextBy { font-size: 12.5px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#nowMeta { font-size: 12.5px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.next.now { flex: 0 1 340px }
+.now-label { display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--pink-2) }
+.now-label .eq { height: 10px } .now-label .eq span { height: 10px; width: 2.5px }
+.next.now b { font-family: var(--display); font-size: 16px; font-weight: 800; line-height: 1.3 }
 .transport { flex: 1 1 420px; min-width: 0; display: flex; align-items: center; gap: 16px }
 .tbtns { display: flex; align-items: center; gap: 8px; flex: none }
 .play { width: 56px; height: 56px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--pink); color: var(--pink-ink); box-shadow: 0 10px 30px -8px rgba(0,0,0,.45); transition: transform .12s var(--ease), background-color .15s }
@@ -454,7 +458,7 @@ a.ibtn { text-decoration: none }
   .np-label { font-size: 11px; gap: 7px }
   #npTitle { font-size: 22px; line-height: 1.2 }
   .np-meta { font-size: 13px }
-  .reacts { display: none; position: absolute; right: 12px; top: 66px; z-index: 8; background: var(--raise); box-shadow: 0 18px 40px -12px rgba(0,0,0,.8) }
+  .reacts { display: none; position: absolute; right: 10px; bottom: 10px; z-index: 8; background: var(--raise); box-shadow: 0 18px 40px -12px rgba(0,0,0,.8) }
   .reacts.open { display: flex }
   .reacts button { width: 44px; height: 44px; font-size: 20px }
   .dock { order: 3 }
@@ -474,6 +478,10 @@ a.ibtn { text-decoration: none }
   .sound[aria-pressed=true] .switch span { transform: translateX(12px) }
   .set-row[aria-checked=true] .switch span { transform: translateX(12px) }
   .set-btn { width: 40px; height: 40px }
+  /* Keep the gear on screen: the logo side gives way first. */
+  .brand { flex: 1 1 auto; min-width: 0 }
+  .brand-text, .room-btn { min-width: 0; max-width: 100% }
+  .room-btn { overflow: hidden; white-space: nowrap }
   .set-dot { top: 7px; right: 7px }
 
   .pane { flex: 1; min-height: 0; margin: 10px 8px 0; border: 0; border-radius: 0; background: none; overflow: hidden }
@@ -522,6 +530,7 @@ a.ibtn { text-decoration: none }
   .gate.rename .gate-art { display: none }
   .gate.rename { justify-content: center }
 }
+@media (max-width: 400px) { #mListening { display: none } }
 @media (max-width: 1099px) and (max-height: 700px) {
   .app { height: auto; min-height: 100dvh; overflow: visible }
   body { overflow: auto }
@@ -556,25 +565,17 @@ a.ibtn { text-decoration: none }
   .chat-scroll { padding: 12px 14px }
   .chat-form { padding: 10px 12px }
 
-  .stage-top { flex: none; display: flex; align-items: flex-end; gap: 20px }
-  .screen { flex: none; width: min(calc(100cqw - 264px), calc((100cqh - 236px) * 16 / 9)); max-width: none }
-  .np { flex: 1; min-width: 0; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 12px; padding-bottom: 2px }
-  .np-text { flex: none; width: 100% }
-  #npTitle { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; font-size: clamp(20px, 2.1cqw, 28px); line-height: 1.15 }
-  .np-meta { font-size: 13px }
-  .np .reacts button { width: 34px; height: 34px; font-size: 17px }
-  .np-meta { flex-wrap: wrap; white-space: normal; row-gap: 4px }
-  .reacts { flex-wrap: wrap }
+  /* The song's title and who added it live in the dock (bottom left); the video gets the room. */
+  .stage-top { flex: none; display: flex; justify-content: center }
+  .np { display: none }
+  .screen { flex: none; width: min(100cqw, calc((100cqh - 236px) * 16 / 9)); max-width: none }
   .lyrics { flex: 1 1 0; min-height: 0 }
 
-  /* A tall or narrow stage: stack the title under the video instead */
-  @container stage (max-aspect-ratio: 11 / 10) or (max-width: 560px) {
-    .stage-top { flex-direction: column; align-items: stretch; gap: 16px }
-    .np-text { flex: 1 1 320px; width: auto }
-    .screen { width: min(100cqw, calc((100cqh - 360px) * 16 / 9)) }
-    .np { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; padding: 0 }
-    #npTitle { -webkit-line-clamp: 1; font-size: 28px }
-  }
+  /* Reactions sit on the video and show while the pointer is over it (or a reaction is focused). */
+  .screen .reacts { position: absolute; right: 14px; bottom: 14px; z-index: 6; background: rgba(17, 16, 19, .72); border-color: rgba(255, 255, 255, .08); backdrop-filter: blur(12px);
+    opacity: 0; transform: translateY(6px); pointer-events: none; transition: opacity .16s ease, transform .2s var(--ease) }
+  .screen:hover .reacts, .screen .reacts:has(:focus-visible) { opacity: 1; transform: none; pointer-events: auto }
+  .screen .reacts button { width: 38px; height: 38px; font-size: 18px }
 
   .dock { margin: 12px 24px 16px; min-height: 76px; padding: 10px 18px 10px 12px; border-radius: 22px }
   .play { width: 52px; height: 52px }
