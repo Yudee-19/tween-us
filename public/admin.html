@@ -19,6 +19,15 @@
 <header class="top">
   <a class="brand" href="/"><img class="disc" src="/logo.svg" alt="" width="42" height="30"><span class="logo"><span style="color: #E295B0">’</span>tween us</span></a>
   <span class="tag">Admin</span>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Sections" hidden>
+    <button type="button" role="tab" data-tab="rooms" aria-selected="true">Rooms</button>
+    <button type="button" role="tab" data-tab="trends" aria-selected="false">Last 7 days</button>
+    <button type="button" role="tab" data-tab="visitors" aria-selected="false">Visitors</button>
+    <button type="button" role="tab" data-tab="songs" aria-selected="false">Songs</button>
+    <button type="button" role="tab" data-tab="problems" aria-selected="false">Problems</button>
+    <button type="button" role="tab" data-tab="activity" aria-selected="false">Activity</button>
+    <button type="button" role="tab" data-tab="joins" aria-selected="false">Join log</button>
+  </nav>
   <div class="top-right" id="topRight" hidden>
     <span class="updated" id="updated" aria-live="polite"></span>
     <button type="button" class="btn ghost" id="refresh">Refresh</button>
@@ -52,27 +61,27 @@
       <div class="tile"><span class="tl">Peak listeners today</span><b id="tPeak">0</b><span class="ts" id="tPeakSub">most at the same time</span></div>
     </section>
 
-    <section class="card" aria-labelledby="roomsH">
-      <div class="card-head">
-        <h2 id="roomsH">Rooms</h2>
-        <form id="byName" class="by-name">
-          <label for="roomIn" class="sr">Room name or link</label>
-          <input id="roomIn" placeholder="Room name or link, e.g. from a report" autocomplete="off">
-          <button type="submit" class="btn" data-act="close">Close</button>
-          <button type="submit" class="btn danger-ghost" data-act="delete">Delete</button>
-        </form>
+    <section class="card split" data-panel="rooms" aria-label="Rooms">
+      <div class="split-list">
+        <div class="list-head">
+          <div class="list-title"><h2>Rooms</h2><span id="roomCount"></span></div>
+          <label class="find">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></g></svg>
+            <span class="sr">Find a room, or paste a room link</span>
+            <input id="roomQ" placeholder="Find a room, or paste a room link" autocomplete="off">
+          </label>
+          <div class="filters" id="roomFilter" role="group" aria-label="Show">
+            <button type="button" class="chip" data-rf="all" aria-pressed="true">All</button>
+            <button type="button" class="chip" data-rf="live" aria-pressed="false">Live</button>
+            <button type="button" class="chip" data-rf="closed" aria-pressed="false">Closed</button>
+          </div>
+        </div>
+        <div class="list-scroll" id="roomList"></div>
       </div>
-      <div class="table-wrap">
-        <table class="rooms">
-          <thead><tr><th>Room</th><th class="num">People</th><th>Now playing</th><th class="num">Queue</th><th>Host</th><th>Last active</th><th><span class="sr">Actions</span></th></tr></thead>
-          <tbody id="roomRows"></tbody>
-        </table>
-        <p class="empty" id="roomsEmpty" hidden>No rooms yet. Rooms show up here once someone joins one.</p>
-      </div>
-      <p class="foot">Click a room for who's in it, its numbers and recent songs. Close sends everyone away and stops new joins until you reopen it. Delete removes the queue, chat and everything else now. Rooms delete themselves after 30 days without activity.</p>
+      <div class="split-main" id="roomMain" aria-live="polite"></div>
     </section>
 
-    <section class="card" aria-labelledby="daysH">
+    <section class="card" data-panel="trends" aria-labelledby="daysH" hidden>
       <div class="card-head">
         <h2 id="daysH">Last 7 days</h2>
         <span class="hint">Days follow YouTube's quota day (midnight Pacific = 1:30 pm IST)</span>
@@ -84,7 +93,7 @@
       </details>
     </section>
 
-    <section class="card" aria-labelledby="visH">
+    <section class="card" data-panel="visitors" aria-labelledby="visH" hidden>
       <div class="card-head">
         <h2 id="visH">Visitors <span class="count" id="visTotal"></span></h2>
         <div class="filters" role="group" aria-label="Time range" id="visRange">
@@ -102,7 +111,7 @@
       <p class="foot">Counted per person joining a room (not per refresh). Country comes from Cloudflare, timezone from the browser.</p>
     </section>
 
-    <section class="card" aria-labelledby="songsH">
+    <section class="card" data-panel="songs" aria-labelledby="songsH" hidden>
       <div class="card-head"><h2 id="songsH">Songs</h2><span class="hint">Today, by YouTube's quota day</span></div>
       <div class="lists">
         <div class="blist wide"><h3>Most played today</h3><ol id="topPlayed"></ol></div>
@@ -112,15 +121,15 @@
       </div>
     </section>
 
-    <section class="card" aria-labelledby="probH">
+    <section class="card" data-panel="problems" aria-labelledby="probH" hidden>
       <div class="card-head"><h2 id="probH">Problems</h2><span class="hint">Today and the last 7 days</span></div>
       <div class="probs" id="probs"></div>
     </section>
 
-    <section class="card" aria-labelledby="evH">
+    <section class="card" data-panel="activity" aria-labelledby="evH" hidden>
       <div class="card-head">
         <h2 id="evH">Moderation and limits</h2>
-        <div class="filters" role="group" aria-label="Show">
+        <div class="filters" id="evFilter" role="group" aria-label="Show">
           <button type="button" class="chip" data-f="all" aria-pressed="true">All</button>
           <button type="button" class="chip" data-f="mod" aria-pressed="false">Moderation</button>
           <button type="button" class="chip" data-f="limit" aria-pressed="false">Limits</button>
@@ -130,7 +139,7 @@
       <ol class="events" id="events"></ol>
       <p class="empty" id="eventsEmpty" hidden>Nothing yet.</p>
     </section>
-    <section class="card" aria-labelledby="joinH">
+    <section class="card" data-panel="joins" aria-labelledby="joinH" hidden>
       <div class="card-head">
         <h2 id="joinH">Join log <span class="sub" id="joinDays"></span></h2>
         <form id="joinFind" class="by-name" role="search">

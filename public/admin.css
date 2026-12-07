@@ -93,19 +93,6 @@ th { padding: 0 10px 8px; color: var(--dim); font-size: 12px; font-weight: 600; 
 td { padding: 10px; border-bottom: 1px solid var(--card-line); vertical-align: middle }
 tbody tr:last-child td { border-bottom: 0 }
 .num { text-align: right; font-variant-numeric: tabular-nums }
-td.room { white-space: nowrap }
-td.room a { color: var(--text); font-weight: 600; text-decoration: none }
-td.room a:hover { color: var(--pink-2) }
-td.playing { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2) }
-td.when { color: var(--mute); white-space: nowrap }
-td.acts { text-align: right; white-space: nowrap }
-td.acts .btn { height: 30px; padding: 0 10px; border-radius: 10px }
-.state { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; font-size: 12px; font-weight: 600; color: var(--dim) }
-.state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--track) }
-.state.live { color: var(--cyan) } .state.live::before { background: var(--cyan) }
-.state.closed { color: var(--pink-2) } .state.closed::before { background: var(--pink) }
-.yes { color: var(--cyan); font-weight: 600 } .no { color: var(--dim) }
-
 /* Small multiples: one series each, same layout */
 .multiples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px }
 .mini { padding: 14px 14px 10px; border-radius: 16px; background: var(--raise); border: 1px solid var(--line) }
@@ -124,28 +111,123 @@ td.acts .btn { height: 30px; padding: 0 10px; border-radius: 10px }
 .as-table summary { color: var(--mute); font-size: 13px; font-weight: 600; cursor: pointer }
 .as-table table { margin-top: 10px }
 
-/* Room details (expanded row) */
-tr.room-row { cursor: pointer }
-tr.room-row:hover td { background: rgba(255, 255, 255, .02) }
-tr.room-row.open td { background: rgba(226, 149, 176, .05); border-bottom-color: transparent }
-td.room .caret { display: inline-block; width: 14px; color: var(--dim); transition: transform .15s var(--ease) }
-tr.room-row.open td.room .caret { transform: rotate(90deg); color: var(--pink-2) }
-tr.detail td { padding: 4px 10px 18px; background: rgba(226, 149, 176, .05) }
-.detail-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px }
-.detail-grid h3, .blist h3 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--text-2) }
+.blist h3 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--text-2) }
 .sub { color: var(--dim); font-size: 12px; font-weight: 600 }
-.people-list, .recent-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px }
-.people-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 10px; border-radius: 12px; background: var(--raise); border: 1px solid var(--line) }
-.people-list .who { font-weight: 600 }
-.people-list .meta { grid-column: 1 / -1; color: var(--mute); font-size: 12.5px }
-.people-list .since { color: var(--dim); font-size: 12px; white-space: nowrap }
-.hosttag { margin-left: 6px; height: 18px; padding: 0 7px; display: inline-grid; place-items: center; border-radius: 999px; background: rgba(226, 149, 176, .14); color: var(--pink-2); font-size: 11px; font-weight: 700 }
-.room-nums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px }
-.room-nums div { padding: 8px 10px; border-radius: 12px; background: var(--raise); border: 1px solid var(--line) }
-.room-nums span { display: block; color: var(--dim); font-size: 12px }
-.room-nums b { font-size: 16px; font-variant-numeric: tabular-nums }
-.recent-list li { font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.recent-list li span { color: var(--dim) }
+.hosttag { height: 18px; padding: 0 7px; display: inline-grid; place-items: center; border-radius: 999px; background: rgba(226, 149, 176, .14); color: var(--pink-2); font-size: 11px; font-weight: 700 }
+
+/* ---------- Section tabs ---------- */
+.tabs { display: flex; gap: 2px; margin-left: 18px; overflow-x: auto; scrollbar-width: none }
+.tabs button { height: 34px; padding: 0 12px; flex: none; border: 0; border-radius: 10px; background: transparent; color: var(--mute); font-size: 14px; font-weight: 600;
+  transition: background-color .15s ease, color .15s ease }
+.tabs button[aria-selected=true] { background: var(--line); color: var(--text) }
+@media (hover: hover) and (pointer: fine) { .tabs button:hover { color: var(--text) } }
+
+/* ---------- Rooms: list + details ---------- */
+.card.split { padding: 0; display: grid; grid-template-columns: 340px minmax(0, 1fr); height: min(780px, calc(100vh - 260px)); min-height: 560px; overflow: hidden }
+.split-list { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--card-line) }
+.list-head { flex: none; padding: 18px 16px 12px; display: flex; flex-direction: column; gap: 12px }
+.list-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px }
+.list-title h2 { font-family: "Bricolage Grotesque", var(--display); font-size: 22px; letter-spacing: -.02em }
+.list-title span { color: var(--dim); font-size: 13px }
+.find { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--field); color: var(--dim) }
+.find:focus-within { border-color: rgba(226, 149, 176, .6) }
+.find input { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; font-size: 14px; outline: none }
+.list-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 12px; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
+.list-sep { height: 1px; margin: 4px 8px; background: var(--card-line) }
+.room-item { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid transparent; border-radius: 14px; background: transparent; text-align: left;
+  transition: background-color .15s ease, border-color .15s ease }
+.room-item.on { background: rgba(226, 149, 176, .10); border-color: rgba(226, 149, 176, .45) }
+@media (hover: hover) and (pointer: fine) { .room-item:not(.on):hover { background: rgba(255, 255, 255, .03) } }
+.room-item svg { flex: none; color: var(--mute) }
+.ri-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px }
+.ri-top { display: flex; align-items: baseline; gap: 8px }
+.ri-top b, .ri-text > b { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.ri-top span { flex: none; color: var(--dim); font-size: 12px }
+.ri-sub { color: var(--mute); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.ri-count { flex: none; min-width: 28px; height: 24px; padding: 0 8px; display: inline-grid; place-items: center; border-radius: 999px; background: var(--line); font-size: 12px; font-weight: 700 }
+.ri-count.none { background: transparent; color: var(--faint, #6F6B76) }
+.dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #4E4A54 }
+.dot.live { background: var(--cyan); box-shadow: 0 0 0 4px rgba(140, 207, 201, .15) }
+.dot.closed { background: var(--pink) }
+
+.split-main { min-height: 0; overflow-y: auto; padding: 22px 26px 26px; display: flex; flex-direction: column; gap: 18px; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
+.split-main h3 { margin: 0 0 10px; font-size: 14px; font-weight: 700; color: var(--text-2) }
+.split-main .empty { margin: 0 }
+.rm-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+.rm-head h2, .ov-head h2 { font-family: "Bricolage Grotesque", var(--display); font-size: 28px; letter-spacing: -.02em; overflow-wrap: anywhere }
+.rm-head a { font-size: 13px; font-weight: 600; color: var(--pink-2) }
+.rm-acts { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap }
+.icon-btn { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); color: var(--text-2);
+  transition: background-color .15s ease, transform .12s var(--ease) }
+.icon-btn:active { transform: scale(.95) }
+@media (hover: hover) and (pointer: fine) { .icon-btn:hover { background: var(--line) } }
+.pill { height: 26px; padding: 0 11px; display: inline-flex; align-items: center; border-radius: 999px; background: var(--line); color: var(--mute); font-size: 12px; font-weight: 700 }
+.pill.live { background: rgba(140, 207, 201, .14); color: #B9E3DF }
+.pill.closed { background: rgba(226, 149, 176, .14); color: var(--pink-2) }
+.nums { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px }
+.nums.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 10px }
+.num-box { padding: 12px 14px; border-radius: 14px; background: var(--raise); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px }
+.num-box span { color: var(--dim); font-size: 12px }
+.num-box b { font-family: "Bricolage Grotesque", var(--display); font-size: 22px; line-height: 1.15; font-variant-numeric: tabular-nums }
+.np-card { display: flex; align-items: center; gap: 16px; padding: 14px; border-radius: 16px; background: var(--raise); border: 1px solid var(--line) }
+.np-card img, .np-ph { flex: none; width: 112px; height: 63px; border-radius: 10px; object-fit: cover; background: linear-gradient(135deg, #3A2C33, #18161B) }
+.np-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px }
+.np-label { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--pink-2) }
+.np-text b { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.np-sub { color: var(--mute); font-size: 13px }
+.rm-grid, .ov-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 18px; align-items: start }
+.people { border-radius: 16px; border: 1px solid var(--line); overflow: hidden }
+.person { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 11px 14px; border-top: 1px solid var(--card-line) }
+.person:first-child { border-top: 0 }
+.av { position: relative; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #16131A; font-weight: 700; font-size: 13px }
+.av.sm { width: 26px; height: 26px; font-size: 11px; box-shadow: 0 0 0 2px var(--raise) }
+.p-main, .p-side { min-width: 0; display: flex; flex-direction: column; gap: 1px }
+.p-name { display: flex; align-items: center; gap: 6px }
+.p-place { color: var(--mute); font-size: 12.5px }
+.p-side { align-items: flex-end; text-align: right; color: var(--text-2); font-size: 12.5px }
+.p-since { color: var(--dim); font-size: 12px }
+.people .none, .split-main li.none, .soon .none { margin: 0; padding: 16px 14px; color: var(--dim); font-size: 13px; list-style: none }
+.recent { margin: 0 0 18px; padding: 4px 0; list-style: none; border-radius: 16px; border: 1px solid var(--line) }
+.recent li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 8px 14px; align-items: baseline }
+.recent li.none { display: block }
+.rn { color: #6F6B76; font-size: 12px; font-variant-numeric: tabular-nums }
+.rt { min-width: 0; display: flex; flex-direction: column }
+.rt span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2) }
+.rt small { color: var(--dim); font-size: 12px }
+.rm-events, .ov-events { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column }
+.ov-events { padding: 6px 0; border-radius: 16px; border: 1px solid var(--line) }
+.rm-events li, .ov-events li { display: flex; align-items: baseline; gap: 10px; padding: 6px 0; font-size: 13px }
+.ov-events li { padding: 8px 14px }
+.rm-events .kind, .ov-events .kind { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--track); transform: translateY(-1px) }
+.kind.mod { background: var(--pink) } .kind.limit { background: var(--warn) } .kind.admin { background: var(--cyan) }
+.ev-text { flex: 1; min-width: 0; color: var(--text-2) }
+.rm-events time, .ov-events time { flex: none; color: var(--dim); font-size: 12px }
+.muted { color: var(--dim) }
+.link { padding: 0; border: 0; background: none; color: var(--pink-2); font-size: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px }
+.ov-events .n { color: var(--dim); font-size: 12px }
+
+/* Overview (nothing picked) */
+.ov-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+.ov-head span { color: var(--dim); font-size: 13px }
+.live-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px }
+.live-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--raise); text-align: left;
+  transition: border-color .15s ease, transform .12s var(--ease) }
+.live-card:active { transform: scale(.98) }
+@media (hover: hover) and (pointer: fine) { .live-card:hover { border-color: rgba(226, 149, 176, .45) } }
+.lc-top { display: flex; align-items: center; gap: 8px }
+.lc-top b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.lc-top span:last-child { margin-left: auto; flex: none; color: var(--dim); font-size: 12px }
+.live-card img, .live-card .np-ph { width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 12px; object-fit: cover }
+.lc-np { min-width: 0; display: flex; flex-direction: column; gap: 2px }
+.lc-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.lc-people { display: flex; align-items: center; gap: 10px; color: var(--mute); font-size: 12.5px }
+.avs { display: inline-flex }
+.avs .av + .av { margin-left: -8px }
+.soon { padding: 14px; border-radius: 14px; background: var(--raise); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px }
+.soon-head { color: var(--dim); font-size: 12px }
+.soon-row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px }
+.soon-row span { color: var(--dim) }
+.soon .none { padding: 0 }
 
 /* Bar lists: one measure, one hue, value printed beside each bar */
 .lists { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px }
@@ -199,11 +281,22 @@ tr.detail td { padding: 4px 10px 18px; background: rgba(226, 149, 176, .05) }
   transform: translate(-50%, 16px); opacity: 0; pointer-events: none; transition: opacity .3s ease, transform .3s var(--ease) }
 .toast.show { opacity: 1; transform: translate(-50%, 0) }
 
+@media (max-width: 1180px) {
+  .top { flex-wrap: wrap; height: auto; padding-top: 12px; padding-bottom: 10px; row-gap: 8px }
+  .tabs { order: 3; flex: 1 1 100%; margin-left: 0 }
+}
 @media (max-width: 1100px) {
   .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .nums { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .rm-grid, .ov-grid { grid-template-columns: minmax(0, 1fr) }
   .lists { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .detail-grid { grid-template-columns: minmax(0, 1fr) }
   .blist.span3 { grid-column: span 2 }
+}
+@media (max-width: 980px) {
+  .card.split { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 0 }
+  .split-list { border-right: 0; border-bottom: 1px solid var(--card-line) }
+  .list-scroll { max-height: 320px }
+  .split-main { overflow: visible }
 }
 @media (max-width: 900px) {
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)) }
@@ -215,6 +308,10 @@ tr.detail td { padding: 4px 10px 18px; background: rgba(226, 149, 176, .05) }
   .updated { display: none }
   .wrap { padding: 16px 12px 48px }
   .card { padding: 16px 14px }
+  .split-main { padding: 18px 14px 20px }
+  .nums { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .rm-acts { margin-left: 0 }
+  .np-card img, .np-card .np-ph { width: 80px; height: 45px }
   .multiples, .lists, .probs { grid-template-columns: minmax(0, 1fr) }
   .blist.wide, .blist.span3 { grid-column: auto }
   .by-name { flex-wrap: wrap } .by-name input { flex: 1 1 100% }

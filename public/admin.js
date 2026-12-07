@@ -25,6 +25,7 @@
   function showLogin(text) {
     $("#dash").hidden = true;
     $("#topRight").hidden = true;
+    $("#tabs").hidden = true;
     $("#login").hidden = false;
     $("#loginMsg").textContent = text || "";
     $("#pw").focus();
@@ -55,6 +56,7 @@
     $("#login").hidden = true;
     $("#dash").hidden = false;
     $("#topRight").hidden = false;
+    $("#tabs").hidden = false;
     render();
     // Refresh every 15 s while the tab is visible.
     timer = setTimeout(load, 15000);
@@ -102,62 +104,18 @@
     loadJoins();
   }
 
-  // ---- Rooms ----
-  function renderRooms() {
-    const rows = D.rooms.map((r) => {
-      const live = r.people > 0, closed = !!r.closed;
-      const state = closed ? `<span class="state closed">Closed</span>` : live ? `<span class="state live">Live</span>` : "";
-      const open = openRoom === r.name;
-      return `<tr class="room-row${open ? " open" : ""}" data-room="${esc(r.name)}" aria-expanded="${open}">
-        <td class="room"><span class="caret" aria-hidden="true">›</span><a href="/?r=${encodeURIComponent(r.name)}" target="_blank" rel="noopener">${esc(r.name)}</a>${state}</td>
-        <td class="num">${live ? r.people : "–"}</td>
-        <td class="playing" title="${esc(r.playing)}">${live && r.playing ? esc(r.playing) : "<span class='no'>–</span>"}</td>
-        <td class="num">${r.queue || 0}</td>
-        <td>${live ? (r.host_here ? `<span class="yes">Here</span>` : `<span class="no">Away</span>`) : "<span class='no'>–</span>"}</td>
-        <td class="when">${esc(ago(r.last_active))}</td>
-        <td class="acts">
-          <button type="button" class="btn" data-act="${closed ? "reopen" : "close"}">${closed ? "Reopen" : "Close"}</button>
-          <button type="button" class="btn danger-ghost" data-act="delete">Delete</button>
-        </td></tr>${open ? roomDetail(r) : ""}`;
-    });
-    $("#roomRows").innerHTML = rows.join("");
-    $("#roomsEmpty").hidden = D.rooms.length > 0;
+  // ---- Tabs (the address remembers the open one, e.g. /admin#songs) ----
+  const TABS = ["rooms", "trends", "visitors", "songs", "problems", "activity", "joins"];
+  function showTab(tab) {
+    if (!TABS.includes(tab)) tab = "rooms";
+    for (const b of $$("#tabs [data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+    for (const sec of $$("[data-panel]")) sec.hidden = sec.dataset.panel !== tab;
+    if (location.hash.slice(1) !== tab) history.replaceState(null, "", "#" + tab);
   }
+  $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); });
+  showTab(location.hash.slice(1));
 
-  // Delete asks twice (a second tap within 3 s), so a slip can't wipe a room.
-  let armed = null, armedT = 0;
-  function needsSecondTap(btn, key) {
-    if (armed === key && Date.now() - armedT < 3000) { armed = null; return false; }
-    armed = key;
-    armedT = Date.now();
-    const old = btn.textContent;
-    btn.classList.add("armed");
-    btn.textContent = "Tap again";
-    setTimeout(() => { btn.classList.remove("armed"); btn.textContent = old; if (armed === key) armed = null; }, 3000);
-    return true;
-  }
-  async function act(name, action, btn) {
-    if (action === "delete" && needsSecondTap(btn, "del:" + name)) return;
-    btn.disabled = true;
-    const r = await api("room", { name, action });
-    btn.disabled = false;
-    if (r.status === 401) return showLogin();
-    toast(r.ok ? `${action === "delete" ? "Deleted" : action === "close" ? "Closed" : "Reopened"} ${name}` : "That didn't work. Try again.");
-    // Give the room a moment to report its new state.
-    setTimeout(load, 800);
-  }
-  $("#roomRows").addEventListener("click", (e) => {
-    const b = e.target.closest("button[data-act]");
-    if (b) { act(b.closest("tr").dataset.room, b.dataset.act, b); return; }
-    if (e.target.closest("a, tr.detail")) return;
-    const row = e.target.closest("tr.room-row");
-    if (!row) return;
-    openRoom = openRoom === row.dataset.room ? null : row.dataset.room;
-    renderRooms();
-  });
-
-  // ---- Room details (click a room) ----
-  let openRoom = null;
+  // ---- Small helpers ----
   const regionName = (() => { try { return new Intl.DisplayNames(["en"], { type: "region" }); } catch { return null; } })();
   const country = (cc) => {
     if (!/^[A-Z]{2}$/.test(cc || "") || cc === "XX") return "Unknown";
@@ -168,29 +126,198 @@
   };
   const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
   const json = (s, d) => { try { return JSON.parse(s || "") ?? d; } catch { return d; } };
-  function roomDetail(r) {
-    const people = r.people > 0 ? json(r.people_json, []) : [];
+  const TONES = ["#E295B0", "#8CCFC9", "#A99BD6", "#C9A27A", "#9DB7E0", "#D99A8C"];
+  const hash = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+  const avatar = (name, i = 0, cls = "av") => `<span class="${cls}" style="background:${TONES[hash(name) % TONES.length]};z-index:${10 - i}" aria-hidden="true">${esc((String(name || "?").trim()[0] || "?").toUpperCase())}</span>`;
+  const thumb = (id) => (id ? `https://i.ytimg.com/vi/${encodeURIComponent(id)}/mqdefault.jpg` : "");
+  const DAY = 86400000, KEEP_DAYS = 30;
+  const isLive = (r) => r.people > 0 && !r.closed;
+  const status = (r) => (r.closed ? "closed" : isLive(r) ? "live" : "idle");
+  const STATUS_TEXT = { live: "Live", idle: "Idle", closed: "Closed" };
+
+  // ---- Rooms: list on the left, the selected room (or an overview) on the right ----
+  let picked = null, roomFilter = "all", roomQ = "";
+  const ROOM_NAME = /^[a-z0-9-]{1,40}$/;
+  const qName = () => { const m = roomQ.match(/[?&]r=([a-z0-9-]{1,40})/); return (m ? m[1] : roomQ).trim().toLowerCase(); };
+
+  function renderRooms() {
+    const q = qName();
+    const shown = D.rooms.filter((r) => (roomFilter === "all" || status(r) === roomFilter) && (!q || r.name.includes(q)));
+    const live = D.rooms.filter(isLive).length;
+    $("#roomCount").textContent = `${live} live · ${D.roomCount} stored`;
+    const rows = shown.map((r) => {
+      const st = status(r), sub = r.closed ? "Closed by you" : r.playing || "Nothing playing";
+      return `<button type="button" class="room-item${picked === r.name ? " on" : ""}" data-room="${esc(r.name)}" aria-current="${picked === r.name}">
+        <span class="dot ${st}" aria-hidden="true"></span>
+        <span class="ri-text"><span class="ri-top"><b>${esc(r.name)}</b><span>${isLive(r) ? "now" : esc(ago(r.last_active))}</span></span>
+        <span class="ri-sub">${st === "idle" && r.playing ? "Paused: " : ""}${esc(sub)}</span></span>
+        <span class="ri-count${isLive(r) ? "" : " none"}">${isLive(r) ? r.people : "–"}</span></button>`;
+    });
+    // A room from a report link that isn't in the list (never reported here, or already gone).
+    const unknown = q && ROOM_NAME.test(q) && !D.rooms.some((r) => r.name === q);
+    $("#roomList").innerHTML =
+      `<button type="button" class="room-item overview-item${picked ? "" : " on"}" data-room="" aria-current="${!picked}">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></g></svg>
+        <span class="ri-text"><b>Overview</b><span class="ri-sub">All rooms at a glance</span></span></button>
+      <div class="list-sep"></div>` +
+      rows.join("") +
+      (unknown ? `<button type="button" class="room-item" data-room="${esc(q)}"><span class="dot idle" aria-hidden="true"></span><span class="ri-text"><b>${esc(q)}</b><span class="ri-sub">Not in the list: close or delete it anyway</span></span></button>` : "") +
+      (!rows.length && !unknown ? `<p class="empty">No rooms match.</p>` : "");
+    renderRoomMain();
+  }
+
+  function renderRoomMain() {
+    const main = $("#roomMain");
+    if (!picked) { main.innerHTML = overviewHtml(); return; }
+    const r = D.rooms.find((x) => x.name === picked) || { name: picked, unknown: true, people: 0, closed: 0 };
+    const st = status(r), people = isLive(r) ? json(r.people_json, []) : [];
     const recent = json(r.recent_json, []);
-    const ppl = people.length
-      ? people.map((p) => `<li><span class="who">${esc(p.name)}${p.host ? `<span class="hosttag">host</span>` : ""}</span>
-          <span class="since">joined ${esc(ago(p.since))}</span>
-          <span class="meta">${esc(country(p.country))} · ${esc(p.tz || "timezone unknown")} · ${esc(cap(p.device) || "?")}, ${esc(p.browser || "?")}${p.tabs > 1 ? ` · ${p.tabs} tabs` : ""}</span></li>`).join("")
-      : `<li class="none">Nobody is in this room right now.</li>`;
-    const rec = recent.length
-      ? recent.map((h) => `<li title="${esc(h.title)}">${esc(h.title)} <span>· ${esc(h.by || h.channel || "")}</span></li>`).join("")
-      : `<li class="none">Nothing played yet.</li>`;
-    return `<tr class="detail"><td colspan="7"><div class="detail-grid">
-      <div><h3>Here now</h3><ul class="people-list">${ppl}</ul></div>
-      <div>
-        <div class="room-nums">
-          <div><span>First seen</span><b>${esc(ago(r.first_seen))}</b></div>
-          <div><span>Most people at once</span><b>${nf.format(r.peak || 0)}</b></div>
-          <div><span>Songs played</span><b>${nf.format(r.played || 0)}</b></div>
-          <div><span>Chat messages</span><b>${nf.format(r.messages || 0)}</b></div>
-        </div>
-        <h3>Recently played</h3><ul class="recent-list">${rec}</ul>
+    const evs = D.events.filter((e) => e.room === r.name).slice(0, 8);
+    const num = (label, v) => `<div class="num-box"><span>${label}</span><b>${v}</b></div>`;
+    main.innerHTML = `
+      <div class="rm-head">
+        <button type="button" class="icon-btn" data-go="overview" aria-label="Back to overview"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <h2>${esc(r.name)}</h2>
+        ${r.unknown ? "" : `<span class="pill ${st}">${STATUS_TEXT[st]}</span>`}
+        <a href="/?r=${encodeURIComponent(r.name)}" target="_blank" rel="noopener">Open room ↗</a>
+        <span class="rm-acts">
+          <button type="button" class="btn" data-act="${r.closed ? "reopen" : "close"}">${r.closed ? "Reopen room" : "Close room"}</button>
+          <button type="button" class="btn danger-ghost" data-act="delete">Delete room</button>
+        </span>
       </div>
-    </div></td></tr>`;
+      ${r.unknown ? `<p class="empty">This room hasn't reported to the dashboard (nobody has joined it since the dashboard started, or it was deleted). You can still close or delete it.</p>` : `
+      <div class="nums">
+        ${num("Listening now", isLive(r) ? r.people : 0)}
+        ${num("Most at once", nf.format(r.peak || 0))}
+        ${num("Songs played", nf.format(r.played || 0))}
+        ${num("Chat messages", nf.format(r.messages || 0))}
+        ${num("First seen", esc(ago(r.first_seen)))}
+      </div>
+      ${r.playing ? `<div class="np-card">
+        ${r.playing_id ? `<img src="${thumb(r.playing_id)}" alt="" width="112" height="63" loading="lazy">` : `<span class="np-ph" aria-hidden="true"></span>`}
+        <span class="np-text"><span class="np-label">${st === "live" ? "Now playing" : "Left off at"}</span><b title="${esc(r.playing)}">${esc(r.playing)}</b>
+        <span class="np-sub">${r.queue ? `${nf.format(r.queue)} more up next` : "Nothing else queued"}${isLive(r) ? ` · host ${r.host_here ? "here" : "away"}` : ""}</span></span>
+      </div>` : ""}
+      <div class="rm-grid">
+        <div>
+          <h3>Here now <span class="sub">· ${people.length ? `${people.length} ${people.length === 1 ? "person" : "people"}` : "nobody"}</span></h3>
+          <div class="people">${people.length ? people.map((p, i) => `
+            <div class="person">${avatar(p.name, i)}
+              <span class="p-main"><span class="p-name"><b>${esc(p.name)}</b>${p.host ? `<span class="hosttag">host</span>` : ""}</span>
+              <span class="p-place">${esc(country(p.country))} · ${esc(p.tz || "timezone unknown")}</span></span>
+              <span class="p-side"><span>${esc(cap(p.device) || "?")} · ${esc(p.browser || "?")}${p.tabs > 1 ? ` · ${p.tabs} tabs` : ""}</span><span class="p-since">joined ${esc(ago(p.since))}</span></span>
+            </div>`).join("") : `<p class="none">Nobody is in this room right now.${r.playing && !r.closed ? " It paused itself when the last person left." : ""}</p>`}
+          </div>
+        </div>
+        <div>
+          <h3>Recently played</h3>
+          <ol class="recent">${recent.length ? recent.map((h, i) => `<li><span class="rn">${i + 1}</span><span class="rt"><span title="${esc(h.title)}">${esc(h.title)}</span><small>${h.by ? `added by ${esc(h.by)}` : esc(h.channel || "")}</small></span></li>`).join("") : `<li class="none">Nothing played yet.</li>`}</ol>
+          <h3>Room activity</h3>
+          <ul class="rm-events">${evs.length ? evs.map((e) => eventLine(e, false)).join("") : `<li class="none">Nothing to report.</li>`}</ul>
+        </div>
+      </div>`}`;
+  }
+
+  function overviewHtml() {
+    const live = D.rooms.filter(isLive);
+    const idle = D.rooms.filter((r) => status(r) === "idle").length;
+    const closed = D.rooms.filter((r) => r.closed).length;
+    const soon = D.rooms
+      .filter((r) => !isLive(r))
+      .map((r) => ({ r, left: Math.ceil(KEEP_DAYS - (D.now - r.last_active) / DAY) }))
+      .filter((x) => x.left <= 10)
+      .sort((a, b) => a.left - b.left)
+      .slice(0, 6);
+    const latest = D.events.filter((e) => e.room && e.type !== "room_opened").slice(0, 8);
+    return `
+      <div class="ov-head"><h2>Overview</h2><span>Pick a room on the left, or a card below, for its details</span></div>
+      <h3>Live right now <span class="sub">· ${live.length} ${live.length === 1 ? "room" : "rooms"} · ${D.live.people} ${D.live.people === 1 ? "person" : "people"}</span></h3>
+      ${live.length ? `<div class="live-cards">${live.map((r) => {
+        const ppl = json(r.people_json, []);
+        const host = ppl.find((p) => p.host);
+        return `<button type="button" class="live-card" data-room="${esc(r.name)}">
+          <span class="lc-top"><span class="dot live" aria-hidden="true"></span><b>${esc(r.name)}</b><span>${r.people} listening</span></span>
+          ${r.playing_id ? `<img src="${thumb(r.playing_id)}" alt="" loading="lazy">` : `<span class="np-ph" aria-hidden="true"></span>`}
+          <span class="lc-np"><span class="np-label">Now playing</span><span class="lc-title">${esc(r.playing || "Nothing yet")}</span></span>
+          <span class="lc-people"><span class="avs">${ppl.slice(0, 5).map((p, i) => avatar(p.name, i, "av sm")).join("")}</span><span>${host ? `Host ${esc(host.name)}` : "Host away"}</span></span>
+        </button>`;
+      }).join("")}</div>` : `<p class="empty">No one is listening right now.</p>`}
+      <div class="ov-grid">
+        <div>
+          <h3>Latest across rooms</h3>
+          <ul class="ov-events">${latest.length ? latest.map((e) => eventLine(e, true)).join("") : `<li class="none">Nothing yet.</li>`}</ul>
+        </div>
+        <div>
+          <h3>Other rooms</h3>
+          <div class="nums two">
+            <div class="num-box"><span>Idle (nobody in)</span><b>${idle}</b></div>
+            <div class="num-box"><span>Closed by you</span><b>${closed}</b></div>
+          </div>
+          <div class="soon">
+            <span class="soon-head">Deleting soon (${KEEP_DAYS} days without activity)</span>
+            ${soon.length ? soon.map((x) => `<span class="soon-row"><button type="button" class="link" data-room="${esc(x.r.name)}">${esc(x.r.name)}</button><span>${x.left <= 0 ? "today" : `${x.left} ${x.left === 1 ? "day" : "days"} left`}</span></span>`).join("") : `<span class="none">None in the next 10 days.</span>`}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  // One line of the activity feed (also used inside rooms and the overview).
+  function eventLine(e, withRoom) {
+    const [label, kind] = EVENTS[e.type] || [e.type, "admin"];
+    let d = {};
+    try { d = JSON.parse(e.detail || "{}"); } catch {}
+    const extra = detailText(e.type, d);
+    return `<li><span class="kind ${kind === "admin0" ? "" : kind}" aria-hidden="true"></span>
+      <span class="ev-text">${esc(label)}${extra ? ` · ${esc(extra)}` : ""}${withRoom && e.room ? ` <span class="muted">in</span> <button type="button" class="link" data-room="${esc(e.room)}">${esc(e.room)}</button>` : ""}${e.n > 1 ? ` <span class="n">×${e.n}</span>` : ""}</span>
+      <time datetime="${new Date(e.at).toISOString()}">${esc(ago(e.at))}</time></li>`;
+  }
+
+  function pick(name) {
+    picked = name || null;
+    renderRooms();
+    $("#roomMain").scrollTop = 0;
+    if (picked && matchMedia("(max-width: 980px)").matches) $("#roomMain").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  // Clicks anywhere in the Rooms tab: pick a room, go back, or act on the picked one.
+  $('[data-panel="rooms"]').addEventListener("click", (e) => {
+    const go = e.target.closest("[data-go]");
+    if (go) { pick(null); return; }
+    const a = e.target.closest("button[data-act]");
+    if (a && picked) { act(picked, a.dataset.act, a); return; }
+    const r = e.target.closest("[data-room]");
+    if (r) pick(r.dataset.room);
+  });
+  $("#roomQ").addEventListener("input", () => { roomQ = $("#roomQ").value; if (D) renderRooms(); });
+  $("#roomFilter").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-rf]");
+    if (!b) return;
+    roomFilter = b.dataset.rf;
+    for (const c of $$("#roomFilter [data-rf]")) c.setAttribute("aria-pressed", String(c === b));
+    if (D) renderRooms();
+  });
+
+  // Delete asks twice (a second tap within 3 s), so a slip can't wipe a room.
+  let armed = null, armedT = 0;
+  function needsSecondTap(btn, key) {
+    if (armed === key && Date.now() - armedT < 3000) { armed = null; return false; }
+    armed = key;
+    armedT = Date.now();
+    const old = btn.textContent;
+    btn.classList.add("armed");
+    btn.textContent = "Tap again to delete";
+    setTimeout(() => { btn.classList.remove("armed"); btn.textContent = old; if (armed === key) armed = null; }, 3000);
+    return true;
+  }
+  async function act(name, action, btn) {
+    if (action === "delete" && needsSecondTap(btn, "del:" + name)) return;
+    btn.disabled = true;
+    const r = await api("room", { name, action });
+    btn.disabled = false;
+    if (r.status === 401) return showLogin();
+    toast(r.ok ? `${action === "delete" ? "Deleted" : action === "close" ? "Closed" : "Reopened"} ${name}` : "That didn't work. Try again.");
+    if (r.ok && action === "delete") picked = null;
+    // Give the room a moment to report its new state.
+    setTimeout(load, 800);
   }
 
   // ---- Bar lists (visitors, songs) ----
@@ -268,15 +395,6 @@
   $("#joinQ").addEventListener("input", () => {
     clearTimeout(joinT);
     joinT = setTimeout(() => { joinQ = $("#joinQ").value.trim(); loadJoins(); }, 250);
-  });
-  // Act on any room by name or pasted link (e.g. from a report email).
-  $("#byName").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const b = e.submitter;
-    const raw = $("#roomIn").value.trim();
-    const name = (raw.match(/[?&]r=([a-z0-9-]{1,40})/) || [])[1] || raw.toLowerCase();
-    if (!/^[a-z0-9-]{1,40}$/.test(name)) { toast("That isn't a room name or room link."); return; }
-    act(name, b?.dataset.act || "close", b);
   });
 
   // ---- Last 7 days: one small bar chart per measure, same layout, one hue ----
@@ -383,11 +501,11 @@
     }).join("");
     $("#eventsEmpty").hidden = list.length > 0;
   }
-  $(".filters").addEventListener("click", (e) => {
+  $("#evFilter").addEventListener("click", (e) => {
     const b = e.target.closest("[data-f]");
     if (!b) return;
     filter = b.dataset.f;
-    for (const c of $$(".filters [data-f]")) c.setAttribute("aria-pressed", String(c === b));
+    for (const c of $$("#evFilter [data-f]")) c.setAttribute("aria-pressed", String(c === b));
     if (D) renderEvents();
   });
 

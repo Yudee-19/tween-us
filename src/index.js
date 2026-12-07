@@ -1023,6 +1023,7 @@ export class Room extends DurableObject {
     const info = {
       people: here.size,
       playing: this.state.current?.title || "",
+      playingId: this.state.current?.id || "",
       queue: this.state.queue.length,
       hostHere: [...here.values()].some((p) => p.host),
       closed: !!this.closed,
@@ -1322,7 +1323,7 @@ export class Stats extends DurableObject {
     this.sql.exec("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, type TEXT, room TEXT, detail TEXT, n INTEGER)");
     // Added later: room details. (ALTER for the copy already deployed.)
     const cols = new Set(this.sql.exec("PRAGMA table_info(rooms)").toArray().map((c) => c.name));
-    for (const [c, type] of [["peak", "INTEGER DEFAULT 0"], ["played", "INTEGER DEFAULT 0"], ["messages", "INTEGER DEFAULT 0"], ["people_json", "TEXT"], ["recent_json", "TEXT"]]) {
+    for (const [c, type] of [["peak", "INTEGER DEFAULT 0"], ["played", "INTEGER DEFAULT 0"], ["messages", "INTEGER DEFAULT 0"], ["people_json", "TEXT"], ["recent_json", "TEXT"], ["playing_id", "TEXT"]]) {
       if (!cols.has(c)) this.sql.exec(`ALTER TABLE rooms ADD COLUMN ${c} ${type}`);
     }
     this.sql.exec(`CREATE TABLE IF NOT EXISTS joins (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, room TEXT, name TEXT,
@@ -1363,14 +1364,16 @@ export class Stats extends DurableObject {
     const now = Date.now();
     counts = counts || {};
     this.sql.exec(
-      `INSERT INTO rooms (name, people, playing, queue, host_here, closed, last_active, first_seen, peak, played, messages, people_json, recent_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO rooms (name, people, playing, queue, host_here, closed, last_active, first_seen, peak, played, messages, people_json, recent_json, playing_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (name) DO UPDATE SET people = excluded.people, playing = excluded.playing, queue = excluded.queue,
        host_here = excluded.host_here, closed = excluded.closed, last_active = excluded.last_active,
        peak = MAX(COALESCE(peak, 0), excluded.peak), played = COALESCE(played, 0) + excluded.played,
-       messages = COALESCE(messages, 0) + excluded.messages, people_json = excluded.people_json, recent_json = excluded.recent_json`,
+       messages = COALESCE(messages, 0) + excluded.messages, people_json = excluded.people_json, recent_json = excluded.recent_json,
+       playing_id = excluded.playing_id`,
       name, info.people | 0, String(info.playing || "").slice(0, 200), info.queue | 0, info.hostHere ? 1 : 0, info.closed ? 1 : 0, now, now,
-      info.people | 0, counts.played | 0, counts.messages | 0, JSON.stringify((info.list || []).slice(0, 25)), JSON.stringify((info.recent || []).slice(0, 10))
+      info.people | 0, counts.played | 0, counts.messages | 0, JSON.stringify((info.list || []).slice(0, 25)), JSON.stringify((info.recent || []).slice(0, 10)),
+      /^[\w-]{11}$/.test(info.playingId || "") ? info.playingId : ""
     );
     this.count(counts);
     // Most people listening at once today, across the site.
