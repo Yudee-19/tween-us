@@ -474,6 +474,10 @@ a.ibtn { text-decoration: none }
   .sound[aria-pressed=true] .switch span { transform: translateX(12px) }
   .set-row[aria-checked=true] .switch span { transform: translateX(12px) }
   .set-btn { width: 40px; height: 40px }
+  /* Keep the gear on screen: the logo side gives way first. */
+  .brand { flex: 1 1 auto; min-width: 0 }
+  .brand-text, .room-btn { min-width: 0; max-width: 100% }
+  .room-btn { overflow: hidden; white-space: nowrap }
   .set-dot { top: 7px; right: 7px }
 
   .pane { flex: 1; min-height: 0; margin: 10px 8px 0; border: 0; border-radius: 0; background: none; overflow: hidden }
@@ -522,6 +526,7 @@ a.ibtn { text-decoration: none }
   .gate.rename .gate-art { display: none }
   .gate.rename { justify-content: center }
 }
+@media (max-width: 400px) { #mListening { display: none } }
 @media (max-width: 1099px) and (max-height: 700px) {
   .app { height: auto; min-height: 100dvh; overflow: visible }
   body { overflow: auto }
