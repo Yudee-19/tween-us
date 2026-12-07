@@ -563,17 +563,17 @@
     $("#skipBtn").disabled = !c;
     $("#playBtn").innerHTML = icon(S.playing ? "pause" : "play", 24);
     $("#playBtn").setAttribute("aria-label", S.playing ? "Pause" : "Play");
-    for (const eq of $$(".eq")) eq.classList.toggle("paused", !(c && S.playing));
+    $("#eq").classList.toggle("paused", !(c && S.playing));
     $("#disc").classList.toggle("spin", !!(c && S.playing));
     document.title = c ? `${c.title} · Song Queue` : "Song Queue";
     if (waveFor !== (c?.id || "idle") + $("#waveBars").childElementCount) buildWave();
 
-    // Now playing (dock, desktop)
-    $("#nowTitle").textContent = c ? c.title : "Nothing yet";
-    $("#nowTitle").title = c ? c.title : "";
-    $("#nowMeta").textContent = c ? [c.channel, c.by && `added by ${c.by}`].filter(Boolean).join(" · ") : "Add a song and it starts playing for everyone.";
-    $("#nowThumb").innerHTML = c?.id ? `<img src="${thumb(c.id)}" alt="">` : icon("note", 18);
-    $("#nowThumb").style.background = c && !c.id ? tile(c.key) : "";
+    // Up next (dock)
+    const nx = S.queue[0];
+    $("#nextTitle").textContent = nx ? nx.title : "Nothing queued";
+    $("#nextBy").textContent = nx ? (nx.by ? `added by ${nx.by}` : nx.channel) : "Add a song to keep it going";
+    $("#nextThumb").innerHTML = nx?.id ? `<img src="${thumb(nx.id)}" alt="">` : icon("note", 18);
+    $("#nextThumb").style.background = nx && !nx.id ? tile(nx.key) : "";
 
     // Queue / history
     const n = S.queue.length;
